@@ -20,13 +20,46 @@ enum APIClientError: LocalizedError {
     }
 }
 
+enum APIConfig {
+    static let overrideKey = "API_BASE_URL"
+    static let debugDefault = "http://127.0.0.1:8000"
+    static let releasePlaceholder = "https://your-service.onrender.com"
+
+    static func resolvedBaseURL() -> URL {
+        if let override = UserDefaults.standard.string(forKey: overrideKey),
+           let url = URL(string: override),
+           !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return url
+        }
+        if let plist = Bundle.main.object(forInfoDictionaryKey: "API_BASE_URL") as? String,
+           let url = URL(string: plist),
+           !plist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return url
+        }
+        #if DEBUG
+        return URL(string: debugDefault)!
+        #else
+        return URL(string: releasePlaceholder)!
+        #endif
+    }
+
+    static func setOverride(_ raw: String?) {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: overrideKey)
+        } else {
+            UserDefaults.standard.set(trimmed, forKey: overrideKey)
+        }
+    }
+}
+
 final class APIClient {
     var baseURL: URL
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
-    init(baseURL: URL = URL(string: "http://127.0.0.1:8000")!, session: URLSession = .shared) {
+    init(baseURL: URL = APIConfig.resolvedBaseURL(), session: URLSession = .shared) {
         self.baseURL = baseURL
         self.session = session
         let decoder = JSONDecoder()
@@ -35,6 +68,11 @@ final class APIClient {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         self.encoder = encoder
+    }
+
+    func applyBaseURLOverride(_ raw: String?) {
+        APIConfig.setOverride(raw)
+        baseURL = APIConfig.resolvedBaseURL()
     }
 
     func health() async throws -> HealthResponse {

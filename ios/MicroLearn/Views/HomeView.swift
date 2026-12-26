@@ -41,6 +41,32 @@ struct HomeView: View {
             .background(Color(.systemBackground))
             .navigationTitle("Micro-learn")
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("API") {
+                        model.apiBaseURLDraft = model.api.baseURL.absoluteString
+                        model.showAPIOverride = true
+                    }
+                    .accessibilityLabel("Override API base URL")
+                }
+            }
+            .alert("API base URL", isPresented: $model.showAPIOverride) {
+                TextField("https://your-service.onrender.com", text: $model.apiBaseURLDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Save") {
+                    model.applyAPIBaseURLOverride()
+                    Task { await model.refreshDecks() }
+                }
+                Button("Reset") {
+                    model.apiBaseURLDraft = ""
+                    model.applyAPIBaseURLOverride()
+                    Task { await model.refreshDecks() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Used for TestFlight. Leave blank to fall back to Info.plist.")
+            }
             .sheet(isPresented: $model.showUpload) {
                 UploadSheetView()
                     .environment(model)

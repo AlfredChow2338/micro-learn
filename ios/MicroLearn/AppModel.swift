@@ -10,6 +10,8 @@ final class AppModel {
     var activeSession: SessionPayload?
     var sessionSummary: SessionCompleteResponse?
     var isStartingSession = false
+    var showAPIOverride = false
+    var apiBaseURLDraft = APIConfig.resolvedBaseURL().absoluteString
 
     let api: APIClient
 
@@ -67,5 +69,12 @@ final class AppModel {
     func closeSession() {
         activeSession = nil
         sessionSummary = nil
+    }
+
+    @MainActor
+    func applyAPIBaseURLOverride() {
+        api.applyBaseURLOverride(apiBaseURLDraft)
+        apiBaseURLDraft = api.baseURL.absoluteString
+        showAPIOverride = false
     }
 }
