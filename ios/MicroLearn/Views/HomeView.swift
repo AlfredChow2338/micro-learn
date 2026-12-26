@@ -6,66 +6,36 @@ struct HomeView: View {
     var body: some View {
         @Bindable var model = model
         NavigationStack {
-            ThumbZoneLayout {
-                VStack(alignment: .leading, spacing: Theme.space(2)) {
-                    dueSummary
-                    deckList
-                }
-                .padding(.horizontal, Theme.margin)
-                .padding(.top, Theme.space(2))
-            } bottom: {
-                HStack(spacing: Theme.space(1.5)) {
-                    Button {
-                        Haptics.tap()
-                        Task { await model.startSession() }
-                    } label: {
-                        Text(model.isStartingSession ? "Starting…" : "Start 60s Session")
+            VStack(spacing: 0) {
+                topBar
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        unitBanner
+                        if let error = model.homeError {
+                            errorBanner(error)
+                        }
+                        deckSection
                     }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(!model.hasReadyDeck || model.isStartingSession)
+                    .padding(.horizontal, DuoTheme.margin)
+                    .padding(.top, 16)
+                    .padding(.bottom, 20)
+                }
 
-                    Button {
-                        Haptics.tap()
-                        model.showUpload = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.title2.weight(.semibold))
-                            .frame(width: Theme.minTarget, height: Theme.minTarget)
-                    }
-                    .buttonStyle(PrimaryButtonStyle(filled: false))
-                    .accessibilityLabel("Upload material")
+                Button(model.isStartingSession ? "Starting" : "Start 60s Session") {
+                    Task { await model.startSession() }
                 }
-                .padding(.horizontal, Theme.margin)
-                .padding(.bottom, Theme.space(2))
+                .buttonStyle(DuoButtonStyle(kind: .primary))
+                .disabled(!model.hasReadyDeck || model.isStartingSession)
+                .padding(.horizontal, DuoTheme.margin)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+                .accessibilityLabel("Start 60 second session")
             }
-            .background(Color(.systemBackground))
-            .navigationTitle("Micro-learn")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("API") {
-                        model.apiBaseURLDraft = model.api.baseURL.absoluteString
-                        model.showAPIOverride = true
-                    }
-                    .accessibilityLabel("Override API base URL")
-                }
-            }
-            .alert("API base URL", isPresented: $model.showAPIOverride) {
-                TextField("https://micro-learn-l9pa.onrender.com", text: $model.apiBaseURLDraft)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Save") {
-                    model.applyAPIBaseURLOverride()
-                    Task { await model.refreshDecks() }
-                }
-                Button("Reset") {
-                    model.apiBaseURLDraft = ""
-                    model.applyAPIBaseURLOverride()
-                    Task { await model.refreshDecks() }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Used for TestFlight. Leave blank to fall back to Info.plist.")
+            .background(DuoTheme.snow.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $model.showAPIOverride) {
+                APIOverrideSheet()
+                    .environment(model)
             }
             .sheet(isPresented: $model.showUpload) {
                 UploadSheetView()
@@ -94,78 +64,219 @@ struct HomeView: View {
         }
     }
 
-    private var dueSummary: some View {
-        VStack(alignment: .leading, spacing: Theme.space(1)) {
-            Text("Due now")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text("\(model.dueCount) cards")
-                .font(.largeTitle.weight(.semibold))
-            Text("Short revision for spare moments.")
-                .font(.body)
-                .foregroundStyle(.secondary)
-            if let error = model.homeError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+    private var topBar: some View {
+        HStack(alignment: .center) {
+            Text("MicroLearn")
+                .duoFont(28, weight: .heavy)
+                .foregroundStyle(DuoTheme.featherGreen)
+            Spacer()
+            Button {
+                Haptics.tap()
+                model.apiBaseURLDraft = model.api.baseURL.absoluteString
+                model.showAPIOverride = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(DuoTheme.wolf)
+                    .frame(width: 44, height: 44)
+                    .background(DuoTheme.polar)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(DuoTheme.swan, lineWidth: 2)
+                    }
             }
+            .accessibilityLabel("Override API base URL")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Theme.space(2))
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        .padding(.horizontal, DuoTheme.margin)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(DuoTheme.snow)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(DuoTheme.swan)
+                .frame(height: 2)
+        }
     }
 
-    private var deckList: some View {
-        VStack(alignment: .leading, spacing: Theme.space(1)) {
-            Text("Decks")
-                .font(.headline)
-            if model.decks.isEmpty && !model.isLoadingDecks {
-                Text("Upload notes to build your first deck.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, Theme.space(1))
+    private var unitBanner: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Your decks")
+                    .duoFont(13, weight: .heavy)
+                    .tracking(0.6)
+                    .textCase(.uppercase)
+                    .foregroundStyle(DuoTheme.featherGreenSoft)
+                Text(bannerSummary)
+                    .duoFont(20, weight: .heavy)
+                    .foregroundStyle(DuoTheme.snow)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Rectangle()
+                .fill(DuoTheme.featherGreenLip)
+                .frame(width: 2)
+                .padding(.vertical, 14)
+
+            Button {
+                Haptics.tap()
+                model.showUpload = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .foregroundStyle(DuoTheme.snow)
+                    .frame(width: 64, height: 72)
+            }
+            .accessibilityLabel("Add material")
+        }
+        .background {
+            ZStack(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(DuoTheme.featherGreenLip)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(DuoTheme.featherGreen)
+                    .padding(.bottom, 4)
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private var bannerSummary: String {
+        let deckCount = model.decks.count
+        let cardCount = model.decks.reduce(0) { $0 + $1.cardCount }
+        let deckWord = deckCount == 1 ? "deck" : "decks"
+        let cardWord = cardCount == 1 ? "card" : "cards"
+        return "\(deckCount) \(deckWord) · \(cardCount) \(cardWord)"
+    }
+
+    private var deckSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.isLoadingDecks && model.decks.isEmpty {
+                DuoCardSurface {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                            .tint(DuoTheme.featherGreen)
+                        Text("Loading decks…")
+                            .duoFont(17, weight: .medium)
+                            .foregroundStyle(DuoTheme.wolf)
+                        Spacer()
+                    }
+                    .padding(16)
+                }
+            } else if model.decks.isEmpty {
+                emptyState
             } else {
-                ScrollView {
-                    LazyVStack(spacing: Theme.space(1)) {
-                        ForEach(model.decks) { deck in
-                            deckRow(deck)
-                        }
+                LazyVStack(spacing: 12) {
+                    ForEach(Array(model.decks.enumerated()), id: \.element.id) { index, deck in
+                        deckRow(deck, accentIndex: index)
                     }
                 }
             }
         }
     }
 
-    private func deckRow(_ deck: Deck) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(deck.title)
-                    .font(.body.weight(.semibold))
-                Text("\(deck.cardCount) cards")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+    private var emptyState: some View {
+        DuoCardSurface {
+            VStack(spacing: 12) {
+                DuoIconBadge(systemName: "books.vertical.fill", fill: DuoTheme.beeGold, lip: DuoTheme.beeGoldLip)
+                Text("No decks yet")
+                    .duoFont(20, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
+                Text("Tap + to upload notes and build your first 60-second session.")
+                    .duoFont(17, weight: .medium)
+                    .foregroundStyle(DuoTheme.wolf)
+                    .multilineTextAlignment(.center)
             }
-            Spacer()
-            Text(statusLabel(deck))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(deck.status == .failed ? Color.red : Color.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(24)
         }
-        .padding(Theme.space(1.5))
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard deck.status == .ready else { return }
+    }
+
+    private func deckRow(_ deck: Deck, accentIndex: Int) -> some View {
+        Button {
+            guard deck.status == .ready, deck.cardCount > 0 else { return }
             Task { await model.startSession(deckId: deck.id) }
+        } label: {
+            HStack(spacing: 12) {
+                DuoIconBadge(
+                    systemName: iconName(for: deck.sourceType),
+                    fill: accentFill(accentIndex),
+                    lip: accentLip(accentIndex),
+                    size: 40
+                )
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(deck.title)
+                        .duoFont(17, weight: .heavy)
+                        .foregroundStyle(DuoTheme.eel)
+                        .multilineTextAlignment(.leading)
+                    Text("\(deck.cardCount) cards")
+                        .duoFont(13, weight: .semibold)
+                        .foregroundStyle(DuoTheme.wolf)
+                }
+                Spacer(minLength: 8)
+                Text(statusLabel(deck))
+                    .duoFont(12, weight: .heavy)
+                    .foregroundStyle(statusColor(deck))
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
         }
+        .buttonStyle(DuoDeckRowStyle())
+        .disabled(deck.status != .ready || deck.cardCount == 0 || model.isStartingSession)
+        .accessibilityLabel("\(deck.title), \(statusLabel(deck)), \(deck.cardCount) cards")
+        .overlay(alignment: .bottomLeading) {
+            if deck.status == .failed, let message = deck.errorMessage, !message.isEmpty {
+                Text(message)
+                    .duoFont(12, weight: .medium)
+                    .foregroundStyle(DuoTheme.cardinalRedText)
+                    .padding(.horizontal, 14)
+                    .offset(y: 18)
+            }
+        }
+        .padding(.bottom, deck.status == .failed ? 16 : 0)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        Text(message)
+            .duoFont(14, weight: .semibold)
+            .foregroundStyle(DuoTheme.cardinalRedText)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DuoTheme.cardinalRedSoft)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func iconName(for source: SourceType) -> String {
+        switch source {
+        case .pdf: return "doc.richtext.fill"
+        case .txt: return "doc.text.fill"
+        case .png: return "photo.fill"
+        }
+    }
+
+    private func accentFill(_ index: Int) -> Color {
+        [DuoTheme.featherGreen, DuoTheme.macawBlue, DuoTheme.beeGold, DuoTheme.beetlePurple][index % 4]
+    }
+
+    private func accentLip(_ index: Int) -> Color {
+        [DuoTheme.featherGreenLip, DuoTheme.macawBlueLip, DuoTheme.beeGoldLip, DuoTheme.beetlePurpleLip][index % 4]
     }
 
     private func statusLabel(_ deck: Deck) -> String {
         switch deck.status {
-        case .ready: return "Ready"
-        case .processing: return "Generating..."
-        case .failed: return "Failed"
+        case .ready: return "READY"
+        case .processing: return "GENERATING…"
+        case .failed: return "FAILED"
+        }
+    }
+
+    private func statusColor(_ deck: Deck) -> Color {
+        switch deck.status {
+        case .ready: return DuoTheme.featherGreenText
+        case .processing: return DuoTheme.macawBlue
+        case .failed: return DuoTheme.cardinalRedText
         }
     }
 
@@ -177,4 +288,85 @@ struct HomeView: View {
             try? await Task.sleep(for: .seconds(1.2))
         }
     }
+}
+
+private struct DuoDeckRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(DuoTheme.swan)
+            configuration.label
+                .background {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(DuoTheme.snow)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .stroke(DuoTheme.swan, lineWidth: 2)
+                        }
+                }
+                .offset(y: pressed ? 3 : 0)
+        }
+        .padding(.bottom, 3)
+    }
+}
+
+private struct APIOverrideSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("API base URL")
+                    .duoFont(26, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
+                Text("Used for TestFlight. Leave blank to fall back to Info.plist.")
+                    .duoFont(17, weight: .medium)
+                    .foregroundStyle(DuoTheme.wolf)
+
+                DuoTextField(
+                    placeholder: "https://micro-learn-l9pa.onrender.com",
+                    text: $model.apiBaseURLDraft,
+                    keyboard: .URL
+                )
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+                Button("Save") {
+                    model.applyAPIBaseURLOverride()
+                    Task { await model.refreshDecks() }
+                    dismiss()
+                }
+                .buttonStyle(DuoButtonStyle(kind: .primary))
+
+                Button("Reset") {
+                    model.apiBaseURLDraft = ""
+                    model.applyAPIBaseURLOverride()
+                    Task { await model.refreshDecks() }
+                    dismiss()
+                }
+                .buttonStyle(DuoButtonStyle(kind: .outline))
+
+                Spacer()
+            }
+            .padding(DuoTheme.margin)
+            .background(DuoTheme.snow.ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                        .duoFont(16, weight: .bold)
+                        .foregroundStyle(DuoTheme.macawBlue)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+#Preview("Home") {
+    HomeView()
+        .environment(AppModel())
 }

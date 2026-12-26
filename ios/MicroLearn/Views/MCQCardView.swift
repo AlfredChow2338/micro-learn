@@ -2,50 +2,72 @@ import SwiftUI
 
 struct MCQCardView: View {
     let card: MCQCard
-    var isSubmitting: Bool
-    var onCheck: (Int) async -> Void
-
-    @State private var selected: Int?
+    @Binding var selected: Int?
+    var feedback: AnswerResponse?
+    var isLocked: Bool
 
     var body: some View {
-        ThumbZoneLayout {
-            VStack(alignment: .leading, spacing: Theme.space(2)) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Choose the right answer")
+                    .duoFont(14, weight: .heavy)
+                    .foregroundStyle(DuoTheme.wolf)
+                    .textCase(.uppercase)
+                    .tracking(0.5)
+
                 Text(card.prompt)
-                    .font(.title2.weight(.semibold))
+                    .duoFont(26, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, Theme.margin)
-            .padding(.top, Theme.space(2))
-        } bottom: {
-            VStack(spacing: Theme.space(1)) {
-                ScrollView {
-                    VStack(spacing: Theme.space(1)) {
-                        ForEach(Array(card.options.enumerated()), id: \.offset) { index, option in
-                            Button {
-                                Haptics.tap()
-                                selected = index
-                            } label: {
-                                Text(option)
-                                    .font(.body.weight(.medium))
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, minHeight: Theme.minTarget, alignment: .leading)
-                                    .padding(.horizontal, Theme.space(1.5))
-                            }
-                            .buttonStyle(PrimaryButtonStyle(filled: selected == index))
-                            .disabled(isSubmitting)
+
+                VStack(spacing: 12) {
+                    ForEach(Array(card.options.enumerated()), id: \.offset) { index, option in
+                        DuoOptionCard(
+                            title: option,
+                            state: tileState(for: index, option: option),
+                            isEnabled: !isLocked,
+                            accessibilityHintText: "Option \(index + 1)"
+                        ) {
+                            selected = index
                         }
                     }
                 }
-                Button("Check Answer") {
-                    guard let selected else { return }
-                    Task { await onCheck(selected) }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(selected == nil || isSubmitting)
             }
-            .padding(.horizontal, Theme.margin)
-            .padding(.bottom, Theme.space(2))
+            .padding(.horizontal, DuoTheme.margin)
+            .padding(.top, 18)
+            .padding(.bottom, 24)
         }
     }
+
+    private func tileState(for index: Int, option: String) -> DuoOptionState {
+        guard let feedback else {
+            return selected == index ? .selected : .idle
+        }
+        let isCorrectOption = option.compare(
+            feedback.correctAnswer,
+            options: [.caseInsensitive, .diacriticInsensitive]
+        ) == .orderedSame
+        if selected == index {
+            return feedback.isCorrect ? .correct : .wrong
+        }
+        if isCorrectOption && !feedback.isCorrect {
+            return .revealedCorrect
+        }
+        return .faded
+    }
+}
+
+#Preview("MCQ") {
+    MCQCardView(
+        card: MCQCard(
+            id: "mcq-1",
+            type: "mcq",
+            prompt: "What does a loss function measure?",
+            options: ["Model error", "Learning rate", "Batch size", "Epoch count"]
+        ),
+        selected: .constant(0),
+        feedback: nil,
+        isLocked: false
+    )
+    .background(DuoTheme.snow)
 }

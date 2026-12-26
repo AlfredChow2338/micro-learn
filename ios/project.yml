@@ -25,6 +25,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Micro-learn
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIUserInterfaceStyle: Light
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: Micro-learn uses photos of notes to build revision cards.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
@@ -40,6 +41,7 @@ targets:
       properties:
         CFBundleDisplayName: Micro-learn
         UILaunchScreen: {}
+        UIUserInterfaceStyle: Light
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSPhotoLibraryUsageDescription: Micro-learn uses photos of notes to build revision cards.
