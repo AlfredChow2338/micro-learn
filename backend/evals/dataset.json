@@ -1,0 +1,37 @@
+[
+  {
+    "id": "agent-evals-20kb",
+    "title": "Agent Evals, Step by Step",
+    "source_type": "txt",
+    "primary": "true",
+    "fixture": "tests/fixtures/agent_evals_20kb.txt"
+  },
+  {
+    "id": "agent-evals-preface",
+    "title": "Agent evals preface",
+    "source_type": "txt",
+    "fixture": "tests/fixtures/agent_evals_20kb.txt",
+    "section_start": "Evaluating an agent means writing down",
+    "section_end": "What you build"
+  },
+  {
+    "id": "agent-evals-deepseek",
+    "title": "Why DeepSeek",
+    "source_type": "txt",
+    "fixture": "tests/fixtures/agent_evals_20kb.txt",
+    "section_start": "Why DeepSeek",
+    "section_end": "Where the outputs come from"
+  },
+  {
+    "id": "photosynthesis-notes",
+    "title": "Photosynthesis notes",
+    "source_type": "txt",
+    "text": "Photosynthesis converts light energy into chemical energy in plants. Chlorophyll absorbs sunlight mainly in the blue and red wavelengths. The Calvin cycle uses ATP and NADPH to fix carbon dioxide into glucose. Stomata are pores that regulate gas exchange on the leaf surface. Roots absorb water and minerals that travel through xylem tissue."
+  },
+  {
+    "id": "cache-aside-design",
+    "title": "Cache-aside design",
+    "source_type": "txt",
+    "text": "Cache-aside keeps the application in control of cache reads and writes. On a read miss the service loads the row from the database and then stores it in Redis. Writes update the database first and then invalidate the stale cache key. A short TTL limits how long a missed invalidation can serve old data. Hot keys should be protected with request coalescing so a stampede does not overwhelm the database."
+  }
+]

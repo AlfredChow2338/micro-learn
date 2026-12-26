@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+
+from app.config import Settings
+from app.generators.fallback import FallbackExerciseGenerator
+from app.schemas import GeneratedExerciseSet
+
+PROMPT_VERSION = "llm-v1"
+
+SYSTEM_PROMPT = """You write 60-second micro-revision exercises from study notes.
+Rules:
+- Short stems only. No trivia padding.
+- Mix three types: mcq, fill_blank, concept_card. Include every type at least once.
+- Keep prompts unique across the set.
+- mcq: stem <= 180 characters, exactly 4 distinct non-empty options, correct_index 0..3, short explanation.
+- fill_blank: prompt contains ____ once; exactly 4 distinct word chips including the answer.
+- concept_card: title, explanation of at most 60 words, and a one-line rule_of_thumb.
+- Produce 6 to 8 cards covering the source material.
+- Return JSON only matching the schema.
+"""
+
+
+class LLMExerciseGenerator:
+    provider = "openai-compatible"
+    prompt_version = PROMPT_VERSION
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.model = settings.llm_model
+        self._fallback = FallbackExerciseGenerator()
+        self.last_provider = self.provider
+        self.last_model = self.model
+        self.last_prompt_version = self.prompt_version
+
+    def generate(self, text: str, title: str, *, source_type: str = "txt") -> GeneratedExerciseSet:
+        self.last_provider = self.provider
+        self.last_model = self.model
+        self.last_prompt_version = self.prompt_version
+        try:
+            return self._generate_remote(text, title)
+        except Exception:
+            self.last_provider = self._fallback.provider
+            self.last_model = self._fallback.model
+            self.last_prompt_version = self._fallback.prompt_version
+            return self._fallback.generate(text, title, source_type=source_type)
+
+    def _generate_remote(self, text: str, title: str) -> GeneratedExerciseSet:
+        schema = GeneratedExerciseSet.model_json_schema()
+        payload = {
+            "model": self.settings.llm_model,
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Deck title: {title}\n\n"
+                        f"Study material:\n{text[:12000]}\n\n"
+                        f"JSON schema:\n{json.dumps(schema)}"
+                    ),
+                },
+            ],
+        }
+        headers = {
+            "Authorization": f"Bearer {self.settings.llm_api_key}",
+            "Content-Type": "application/json",
+        }
+        url = self.settings.llm_base_url.rstrip("/") + "/chat/completions"
+        with httpx.Client(timeout=60.0) as client:
+            response = client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            body = response.json()
+            content = body["choices"][0]["message"]["content"]
+        parsed = json.loads(content)
+        result = GeneratedExerciseSet.model_validate(parsed)
+        if len(result.cards) < 5:
+            raise ValueError("LLM returned too few cards")
+        return result

@@ -1,0 +1,40 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import Settings, get_settings
+from app.database import Database
+from app.routers import decks, health, materials, sessions
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    resolved = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.settings = resolved
+        app.state.db = Database(resolved)
+        yield
+
+    app = FastAPI(
+        title="Micro-learn API",
+        version="0.1.0",
+        description="Turns uploaded notes into 60-second revision exercises.",
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(health.router)
+    app.include_router(decks.router)
+    app.include_router(materials.router)
+    app.include_router(sessions.router)
+    return app
+
+
+app = create_app()

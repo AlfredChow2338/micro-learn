@@ -1,0 +1,36 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    llm_api_key: str | None = None
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_model: str = "gpt-4o-mini"
+    microlearn_data_dir: Path = BACKEND_ROOT / "data"
+    trace_log_path: Path = BACKEND_ROOT / "traces" / "generation_traces.jsonl"
+    max_upload_bytes: int = 10 * 1024 * 1024
+    default_session_cards: int = 5
+    session_target_seconds: int = 60
+
+    @property
+    def db_path(self) -> Path:
+        return self.microlearn_data_dir / "microlearn.db"
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.microlearn_data_dir / "uploads"
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.llm_api_key and self.llm_api_key.strip())
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
