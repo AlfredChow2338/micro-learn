@@ -5,7 +5,7 @@ struct FillBlankCardView: View {
     @Binding var answer: String
     var isLocked: Bool
 
-    @State private var selectedChip: String?
+    @State private var selectedChipIndex: Int?
     @State private var typed = ""
     @State private var typing = false
     @FocusState private var focused: Bool
@@ -14,39 +14,52 @@ struct FillBlankCardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Fill in the blank")
-                    .font(DuoTheme.rounded(14, weight: .heavy))
-                    .foregroundStyle(DuoTheme.secondaryText)
+                    .duoFont(14, weight: .heavy)
+                    .foregroundStyle(DuoTheme.wolf)
                     .textCase(.uppercase)
-                    .tracking(0.6)
+                    .tracking(0.5)
 
                 highlightedPrompt
 
-                if typing {
-                    DuoTextField(placeholder: "Type the missing word", text: $typed)
-                        .focused($focused)
-                        .disabled(isLocked)
-                        .onChange(of: typed) { _, newValue in
-                            answer = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                        }
+                if typing || card.chips.isEmpty {
+                    DuoTextField(
+                        placeholder: "Type the missing word",
+                        text: $typed,
+                        isFocused: focused
+                    )
+                    .focused($focused)
+                    .disabled(isLocked)
+                    .onChange(of: typed) { _, newValue in
+                        answer = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
                 } else {
                     chipBank
                 }
 
-                Button(typing ? "Use word bank" : "Type instead") {
-                    Haptics.tap()
-                    typing.toggle()
-                    focused = typing
-                    syncAnswer()
+                if !card.chips.isEmpty {
+                    Button(typing ? "Use chips" : "Type instead") {
+                        Haptics.tap()
+                        typing.toggle()
+                        focused = typing
+                        if typing {
+                            selectedChipIndex = nil
+                        }
+                        syncAnswer()
+                    }
+                    .duoFont(16, weight: .bold)
+                    .foregroundStyle(DuoTheme.macawBlue)
+                    .disabled(isLocked)
+                    .accessibilityLabel(typing ? "Use chips" : "Type instead")
                 }
-                .font(DuoTheme.rounded(15, weight: .bold))
-                .foregroundStyle(DuoTheme.macawBlue)
-                .disabled(isLocked)
             }
             .padding(.horizontal, DuoTheme.margin)
             .padding(.top, 18)
             .padding(.bottom, 24)
         }
         .onAppear {
+            if card.chips.isEmpty {
+                typing = true
+            }
             syncAnswer()
         }
     }
@@ -54,66 +67,116 @@ struct FillBlankCardView: View {
     private var highlightedPrompt: some View {
         let blankToken = card.prompt.contains("____") ? "____" : "______"
         let parts = card.prompt.components(separatedBy: blankToken)
-        let filled = currentFill
+        let prefixWords = parts.first?.split(separator: " ").map(String.init) ?? []
+        let suffixWords = parts.dropFirst().joined(separator: blankToken).split(separator: " ").map(String.init)
 
         return Group {
             if parts.count >= 2 {
-                VStack(alignment: .leading, spacing: 10) {
-                    promptLine(prefix: parts[0], fill: filled, suffix: parts.dropFirst().joined(separator: blankToken))
+                DuoFlowLayout(spacing: 8) {
+                    ForEach(Array(prefixWords.enumerated()), id: \.offset) { _, word in
+                        Text(word)
+                            .duoFont(22, weight: .heavy)
+                            .foregroundStyle(DuoTheme.eel)
+                    }
+                    blankSlot
+                    ForEach(Array(suffixWords.enumerated()), id: \.offset) { _, word in
+                        Text(word)
+                            .duoFont(22, weight: .heavy)
+                            .foregroundStyle(DuoTheme.eel)
+                    }
                 }
             } else {
                 Text(card.prompt)
-                    .font(DuoTheme.headingFont)
-                    .foregroundStyle(DuoTheme.eelInk)
+                    .duoFont(22, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func promptLine(prefix: String, fill: String, suffix: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(prefix.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .font(DuoTheme.headingFont)
-                    .foregroundStyle(DuoTheme.eelInk)
-            }
-
-            Text(fill.isEmpty ? "_____" : fill)
-                .font(DuoTheme.rounded(20, weight: .heavy))
-                .foregroundStyle(fill.isEmpty ? DuoTheme.disabledText : DuoTheme.macawBlueLip)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(fill.isEmpty ? DuoTheme.cardSurface : DuoTheme.macawBlueFill)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(fill.isEmpty ? DuoTheme.borderGray : DuoTheme.macawBlueBorder, lineWidth: 2)
+    private var blankSlot: some View {
+        Button {
+            guard !isLocked, selectedChipIndex != nil else { return }
+            Haptics.select()
+            selectedChipIndex = nil
+            answer = ""
+        } label: {
+            Text(currentFill.isEmpty ? " " : currentFill)
+                .duoFont(17, weight: .heavy)
+                .foregroundStyle(currentFill.isEmpty ? DuoTheme.hare : DuoTheme.macawBlue)
+                .frame(minWidth: 80)
+                .frame(height: 36)
+                .padding(.horizontal, 10)
+                .background(currentFill.isEmpty ? DuoTheme.polar : DuoTheme.macawBlueFill)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(currentFill.isEmpty ? DuoTheme.hare : DuoTheme.macawBlue)
+                        .frame(height: 2)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 4)
                 }
-
-            if !suffix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(suffix.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .font(DuoTheme.headingFont)
-                    .foregroundStyle(DuoTheme.eelInk)
-            }
         }
+        .buttonStyle(.plain)
+        .disabled(isLocked || currentFill.isEmpty)
+        .accessibilityLabel(currentFill.isEmpty ? "Empty blank" : "Filled blank \(currentFill)")
+        .accessibilityHint("Returns the selected chip to the word bank")
     }
 
     private var currentFill: String {
-        typing ? typed.trimmingCharacters(in: .whitespacesAndNewlines) : (selectedChip ?? "")
+        if typing {
+            return typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let selectedChipIndex, card.chips.indices.contains(selectedChipIndex) {
+            return card.chips[selectedChipIndex]
+        }
+        return ""
     }
 
     private var chipBank: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Word bank")
-                .font(DuoTheme.rounded(14, weight: .heavy))
-                .foregroundStyle(DuoTheme.secondaryText)
-                .textCase(.uppercase)
-            FlexibleChipRow(chips: card.chips, selected: selectedChip, isLocked: isLocked) { chip in
-                Haptics.tap()
-                selectedChip = chip
-                answer = chip
+        DuoFlowLayout(spacing: 10) {
+            ForEach(Array(card.chips.enumerated()), id: \.offset) { index, chip in
+                chipView(chip: chip, index: index)
             }
         }
+    }
+
+    private func chipView(chip: String, index: Int) -> some View {
+        let isUsed = selectedChipIndex == index
+        return Button {
+            guard !isLocked, !isUsed else { return }
+            Haptics.select()
+            selectedChipIndex = index
+            answer = chip
+        } label: {
+            Text(chip)
+                .duoFont(16, weight: .bold)
+                .foregroundStyle(isUsed ? Color.clear : DuoTheme.eel)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background {
+                    if isUsed {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(DuoTheme.swan)
+                    } else {
+                        ZStack(alignment: .top) {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(DuoTheme.swan)
+                                .offset(y: 2)
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(DuoTheme.snow)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(DuoTheme.swan, lineWidth: 2)
+                                }
+                        }
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(isLocked || isUsed)
+        .accessibilityLabel(isUsed ? "Empty chip slot" : "Word chip \(chip)")
+        .accessibilityHidden(isUsed)
     }
 
     private func syncAnswer() {
@@ -121,56 +184,16 @@ struct FillBlankCardView: View {
     }
 }
 
-private struct FlexibleChipRow: View {
-    let chips: [String]
-    let selected: String?
-    var isLocked: Bool
-    let onTap: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 10) {
-                    ForEach(row, id: \.self) { chip in
-                        Button(chip) { onTap(chip) }
-                            .font(DuoTheme.rounded(16, weight: .bold))
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 48)
-                            .foregroundStyle(selected == chip ? DuoTheme.macawBlueLip : DuoTheme.eelInk)
-                            .background {
-                                ZStack(alignment: .bottom) {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(selected == chip ? DuoTheme.macawBlueLip : DuoTheme.borderGray)
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(selected == chip ? DuoTheme.macawBlueFill : DuoTheme.background)
-                                        .padding(.bottom, 3)
-                                }
-                            }
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(selected == chip ? DuoTheme.macawBlueBorder : DuoTheme.borderGray, lineWidth: 2)
-                                    .padding(.bottom, 3)
-                            }
-                            .disabled(isLocked)
-                    }
-                }
-            }
-        }
-    }
-
-    private var rows: [[String]] {
-        var result: [[String]] = [[]]
-        var currentWidth = 0
-        for chip in chips {
-            let estimate = chip.count + 4
-            if currentWidth + estimate > 28, !result[result.count - 1].isEmpty {
-                result.append([chip])
-                currentWidth = estimate
-            } else {
-                result[result.count - 1].append(chip)
-                currentWidth += estimate
-            }
-        }
-        return result
-    }
+#Preview("Fill blank") {
+    FillBlankCardView(
+        card: FillBlankCard(
+            id: "blank-1",
+            type: "fill_blank",
+            prompt: "The ____ controls how large each weight update is.",
+            chips: ["learning rate", "epoch", "dropout", "batch"]
+        ),
+        answer: .constant(""),
+        isLocked: false
+    )
+    .background(DuoTheme.snow)
 }

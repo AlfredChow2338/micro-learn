@@ -11,42 +11,37 @@ struct ConceptCardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Key Concept")
-                        .font(DuoTheme.captionFont)
-                        .tracking(0.8)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(DuoTheme.conceptPurple)
-                        .clipShape(Capsule())
-                        .overlay {
-                            Capsule().stroke(DuoTheme.conceptPurpleLip, lineWidth: 2)
-                        }
+                        .duoFont(14, weight: .heavy)
+                        .tracking(0.5)
+                        .textCase(.uppercase)
+                        .foregroundStyle(DuoTheme.beetlePurple)
 
                     Text(card.title)
-                        .font(DuoTheme.headingFont)
-                        .foregroundStyle(DuoTheme.eelInk)
+                        .duoFont(26, weight: .heavy)
+                        .foregroundStyle(DuoTheme.eel)
 
-                    DuoCardSurface(border: DuoTheme.conceptPurple.opacity(0.45), lip: DuoTheme.conceptPurpleLip) {
+                    DuoCardSurface(border: DuoTheme.swan, lip: DuoTheme.swan, radius: 16, lipHeight: 2) {
                         VStack(alignment: .leading, spacing: 16) {
                             Text(card.explanation)
-                                .font(DuoTheme.bodyFont)
-                                .foregroundStyle(DuoTheme.eelInk)
+                                .duoFont(17, weight: .medium)
+                                .foregroundStyle(DuoTheme.eel)
+                                .lineSpacing(4)
                                 .fixedSize(horizontal: false, vertical: true)
 
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Key takeaway")
-                                    .font(DuoTheme.captionFont)
-                                    .tracking(0.6)
-                                    .foregroundStyle(DuoTheme.conceptPurpleLip)
+                                Text("Rule of thumb")
+                                    .duoFont(13, weight: .heavy)
+                                    .tracking(0.5)
                                     .textCase(.uppercase)
+                                    .foregroundStyle(DuoTheme.macawBlue)
                                 Text(card.ruleOfThumb)
-                                    .font(DuoTheme.rounded(17, weight: .bold))
-                                    .foregroundStyle(DuoTheme.eelInk)
+                                    .duoFont(17, weight: .medium)
+                                    .foregroundStyle(DuoTheme.eel)
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(DuoTheme.conceptPurpleSoft)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(DuoTheme.macawBlueFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .padding(18)
                     }
@@ -57,24 +52,40 @@ struct ConceptCardView: View {
             }
 
             if showsActions {
-                VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Button("Review again") {
+                        Task { await onRate(.reviewAgain) }
+                    }
+                    .buttonStyle(DuoButtonStyle(kind: .outline))
+                    .disabled(isSubmitting)
+                    .accessibilityLabel("Review again")
+
                     Button("Got it") {
                         Task { await onRate(.gotIt) }
                     }
                     .buttonStyle(DuoButtonStyle(kind: .primary))
                     .disabled(isSubmitting)
-
-                    Button("Review again") {
-                        Task { await onRate(.reviewAgain) }
-                    }
-                    .buttonStyle(DuoButtonStyle(kind: .secondary))
-                    .disabled(isSubmitting)
+                    .accessibilityLabel("Got it")
                 }
                 .padding(.horizontal, DuoTheme.margin)
                 .padding(.bottom, 16)
                 .padding(.top, 8)
-                .background(DuoTheme.background)
+                .background(DuoTheme.snow)
             }
         }
     }
+}
+
+#Preview("Concept card") {
+    ConceptCardView(
+        card: ConceptCard(
+            id: "concept-1",
+            type: "concept_card",
+            title: "Gradient descent",
+            explanation: "Gradient descent updates model weights in the direction that reduces loss.",
+            ruleOfThumb: "Move opposite the gradient, scaled by the learning rate."
+        ),
+        isSubmitting: false
+    ) { _ in }
+    .background(DuoTheme.snow)
 }

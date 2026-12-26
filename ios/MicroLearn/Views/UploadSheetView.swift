@@ -15,6 +15,7 @@ struct UploadSheetView: View {
     @State private var errorMessage: String?
     @State private var isUploading = false
     @State private var uploadProgress: CGFloat = 0.12
+    @FocusState private var titleFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -25,7 +26,7 @@ struct UploadSheetView: View {
                     formView
                 }
             }
-            .background(DuoTheme.background.ignoresSafeArea())
+            .background(DuoTheme.snow.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -34,15 +35,16 @@ struct UploadSheetView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundStyle(DuoTheme.secondaryText)
+                            .foregroundStyle(DuoTheme.hare)
+                            .frame(width: 44, height: 44)
                     }
                     .disabled(isUploading)
                     .accessibilityLabel("Close")
                 }
                 ToolbarItem(placement: .principal) {
                     Text("Add notes")
-                        .font(DuoTheme.rounded(18, weight: .heavy))
-                        .foregroundStyle(DuoTheme.eelInk)
+                        .duoFont(18, weight: .heavy)
+                        .foregroundStyle(DuoTheme.eel)
                 }
             }
             .fileImporter(
@@ -64,13 +66,14 @@ struct UploadSheetView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Turn notes into a 60-second deck")
-                    .font(DuoTheme.headingFont)
-                    .foregroundStyle(DuoTheme.eelInk)
+                    .duoFont(26, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
                 Text("PDF, TXT, PNG, or a quick paste. Cards generate in the background.")
-                    .font(DuoTheme.bodyFont)
-                    .foregroundStyle(DuoTheme.secondaryText)
+                    .duoFont(17, weight: .medium)
+                    .foregroundStyle(DuoTheme.wolf)
 
-                DuoTextField(placeholder: "Optional deck title", text: $title)
+                DuoTextField(placeholder: "Optional deck title", text: $title, isFocused: titleFocused)
+                    .focused($titleFocused)
 
                 HStack(spacing: 12) {
                     pickerTile(title: "PDF", systemName: "doc.richtext.fill", fill: DuoTheme.cardinalRed, lip: DuoTheme.cardinalRedLip) {
@@ -82,51 +85,44 @@ struct UploadSheetView: View {
                         showImporter = true
                     }
                     PhotosPicker(selection: $photoItem, matching: .images) {
-                        pickerTileLabel(title: "PNG", systemName: "photo.fill", fill: DuoTheme.conceptPurple, lip: DuoTheme.conceptPurpleLip)
+                        pickerTileLabel(title: "PNG", systemName: "photo.fill", fill: DuoTheme.beetlePurple, lip: DuoTheme.beetlePurpleLip)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Choose PNG from Photos")
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Or paste text")
-                        .font(DuoTheme.rounded(15, weight: .bold))
-                        .foregroundStyle(DuoTheme.secondaryText)
+                        .duoFont(15, weight: .bold)
+                        .foregroundStyle(DuoTheme.wolf)
                     ZStack(alignment: .topLeading) {
                         TextEditor(text: $pasteText)
-                            .font(DuoTheme.bodyFont)
-                            .foregroundStyle(DuoTheme.eelInk)
+                            .duoFont(17, weight: .medium)
+                            .foregroundStyle(DuoTheme.eel)
                             .scrollContentBackground(.hidden)
                             .frame(minHeight: 140)
                             .padding(10)
                         if pasteText.isEmpty {
                             Text("Paste lecture notes, a summary, or a definition list")
-                                .font(DuoTheme.bodyFont)
-                                .foregroundStyle(DuoTheme.disabledText)
+                                .duoFont(17, weight: .medium)
+                                .foregroundStyle(DuoTheme.hare)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 18)
                                 .allowsHitTesting(false)
                         }
                     }
-                    .background {
-                        ZStack(alignment: .bottom) {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(DuoTheme.borderGray)
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(DuoTheme.cardSurface)
-                                .padding(.bottom, DuoTheme.tileLip)
-                        }
-                    }
+                    .background(DuoTheme.polar)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(DuoTheme.borderGray, lineWidth: 2)
-                            .padding(.bottom, DuoTheme.tileLip)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(DuoTheme.swan, lineWidth: 2)
                     }
                 }
 
                 if let errorMessage {
                     Text(errorMessage)
-                        .font(DuoTheme.rounded(14, weight: .semibold))
-                        .foregroundStyle(DuoTheme.cardinalRedLip)
+                        .duoFont(14, weight: .semibold)
+                        .foregroundStyle(DuoTheme.cardinalRedText)
                 }
 
                 Button("Upload paste") {
@@ -134,6 +130,7 @@ struct UploadSheetView: View {
                 }
                 .buttonStyle(DuoButtonStyle(kind: .primary))
                 .disabled(pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isUploading)
+                .accessibilityLabel("Upload paste")
             }
             .padding(DuoTheme.margin)
         }
@@ -144,11 +141,11 @@ struct UploadSheetView: View {
             Spacer()
             DuoIconBadge(systemName: "sparkles", fill: DuoTheme.featherGreen, lip: DuoTheme.featherGreenLip)
             Text("Building your deck")
-                .font(DuoTheme.headingFont)
-                .foregroundStyle(DuoTheme.eelInk)
+                .duoFont(26, weight: .heavy)
+                .foregroundStyle(DuoTheme.eel)
             Text("Extracting notes and writing revision cards.")
-                .font(DuoTheme.bodyFont)
-                .foregroundStyle(DuoTheme.secondaryText)
+                .duoFont(17, weight: .medium)
+                .foregroundStyle(DuoTheme.wolf)
                 .multilineTextAlignment(.center)
             DuoProgressBar(progress: uploadProgress)
                 .padding(.horizontal, 24)
@@ -168,36 +165,37 @@ struct UploadSheetView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: {
-            Haptics.tap()
+            Haptics.select()
             action()
         }) {
             pickerTileLabel(title: title, systemName: systemName, fill: fill, lip: lip)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Choose \(title)")
     }
 
     private func pickerTileLabel(title: String, systemName: String, fill: Color, lip: Color) -> some View {
         VStack(spacing: 10) {
             DuoIconBadge(systemName: systemName, fill: fill, lip: lip)
             Text(title)
-                .font(DuoTheme.rounded(15, weight: .heavy))
-                .foregroundStyle(DuoTheme.eelInk)
+                .duoFont(15, weight: .heavy)
+                .foregroundStyle(DuoTheme.eel)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
         .background {
             ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(DuoTheme.borderGray)
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(DuoTheme.background)
-                    .padding(.bottom, DuoTheme.tileLip)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(DuoTheme.swan)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(DuoTheme.snow)
+                    .padding(.bottom, 2)
             }
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(DuoTheme.borderGray, lineWidth: 2)
-                .padding(.bottom, DuoTheme.tileLip)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(DuoTheme.swan, lineWidth: 2)
+                .padding(.bottom, 2)
         }
     }
 
@@ -264,4 +262,9 @@ struct UploadSheetView: View {
             }
         }
     }
+}
+
+#Preview("Upload") {
+    UploadSheetView()
+        .environment(AppModel())
 }

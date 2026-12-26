@@ -2,9 +2,12 @@ import SwiftUI
 
 struct SessionSummaryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let summary: SessionCompleteResponse
 
     @State private var expanded: Set<String> = []
+    @State private var showAccuracy = false
+    @State private var showTime = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -12,12 +15,16 @@ struct SessionSummaryView: View {
                 VStack(spacing: 22) {
                     trophy
                     Text("Lesson complete!")
-                        .font(DuoTheme.headingFont)
-                        .foregroundStyle(DuoTheme.beeGoldLip)
+                        .duoFont(26, weight: .heavy)
+                        .foregroundStyle(DuoTheme.beeGold)
 
                     HStack(spacing: 12) {
                         DuoStatCard(title: "ACCURACY", value: accuracyText, kind: .primary)
+                            .scaleEffect(showAccuracy ? 1 : 0.72)
+                            .opacity(showAccuracy ? 1 : 0)
                         DuoStatCard(title: "TIME", value: timeText, kind: .secondary)
+                            .scaleEffect(showTime ? 1 : 0.72)
+                            .opacity(showTime ? 1 : 0)
                     }
 
                     if !summary.missedItems.isEmpty {
@@ -29,25 +36,28 @@ struct SessionSummaryView: View {
                 .padding(.bottom, 20)
             }
 
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
                 Button("Done") {
                     model.sessionSummary = nil
                     Task { await model.refreshDecks() }
                 }
-                .buttonStyle(DuoButtonStyle(kind: .primary))
+                .buttonStyle(DuoButtonStyle(kind: .secondary))
+                .accessibilityLabel("Done")
 
                 Button("Practice again") {
                     Task { await practiceAgain() }
                 }
-                .buttonStyle(DuoButtonStyle(kind: .secondary))
+                .buttonStyle(DuoButtonStyle(kind: .outline))
                 .disabled(model.isStartingSession)
+                .accessibilityLabel("Practice again")
             }
             .padding(.horizontal, DuoTheme.margin)
             .padding(.bottom, 16)
             .padding(.top, 8)
-            .background(DuoTheme.background)
+            .background(DuoTheme.snow)
         }
-        .background(DuoTheme.background.ignoresSafeArea())
+        .background(DuoTheme.snow.ignoresSafeArea())
+        .onAppear(perform: animateStats)
     }
 
     private var trophy: some View {
@@ -61,14 +71,15 @@ struct SessionSummaryView: View {
                 .shadow(color: DuoTheme.beeGoldLip.opacity(0.35), radius: 0, y: 3)
         }
         .padding(.top, 8)
+        .accessibilityLabel("Trophy")
     }
 
     private var missedReview: some View {
         DuoCardSurface {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Review misses")
-                    .font(DuoTheme.rounded(16, weight: .heavy))
-                    .foregroundStyle(DuoTheme.eelInk)
+                    .duoFont(16, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
 
                 ForEach(summary.missedItems) { item in
                     Button {
@@ -80,22 +91,23 @@ struct SessionSummaryView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(item.prompt)
-                                .font(DuoTheme.rounded(15, weight: .bold))
-                                .foregroundStyle(DuoTheme.eelInk)
+                                .duoFont(15, weight: .bold)
+                                .foregroundStyle(DuoTheme.eel)
                                 .multilineTextAlignment(.leading)
                             if expanded.contains(item.id) {
                                 Text(item.explanation)
-                                    .font(DuoTheme.rounded(14, weight: .medium))
-                                    .foregroundStyle(DuoTheme.secondaryText)
+                                    .duoFont(14, weight: .medium)
+                                    .foregroundStyle(DuoTheme.wolf)
                                     .multilineTextAlignment(.leading)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .background(DuoTheme.cardSurface)
+                        .background(DuoTheme.polar)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(item.prompt)
                 }
             }
             .padding(16)
@@ -116,6 +128,22 @@ struct SessionSummaryView: View {
         return "\(seconds / 60)m \(seconds % 60)s"
     }
 
+    private func animateStats() {
+        if reduceMotion {
+            showAccuracy = true
+            showTime = true
+            return
+        }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.62)) {
+            showAccuracy = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.62)) {
+                showTime = true
+            }
+        }
+    }
+
     private func practiceAgain() async {
         if summary.missedItems.isEmpty {
             await model.startSession()
@@ -123,4 +151,23 @@ struct SessionSummaryView: View {
             await model.startSession(retryMissedFromSessionId: summary.sessionId)
         }
     }
+}
+
+#Preview("Summary") {
+    SessionSummaryView(
+        summary: SessionCompleteResponse(
+            sessionId: "preview-session",
+            totalCards: 5,
+            correctCount: 4,
+            elapsedSeconds: 48,
+            missedItems: [
+                MissedItem(
+                    cardId: "mcq-1",
+                    prompt: "What does a loss function measure?",
+                    explanation: "A loss function measures model error."
+                )
+            ]
+        )
+    )
+    .environment(AppModel())
 }

@@ -10,25 +10,24 @@ struct MCQCardView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Choose the right answer")
-                    .font(DuoTheme.rounded(14, weight: .heavy))
-                    .foregroundStyle(DuoTheme.secondaryText)
+                    .duoFont(14, weight: .heavy)
+                    .foregroundStyle(DuoTheme.wolf)
                     .textCase(.uppercase)
-                    .tracking(0.6)
+                    .tracking(0.5)
 
                 Text(card.prompt)
-                    .font(DuoTheme.headingFont)
-                    .foregroundStyle(DuoTheme.eelInk)
+                    .duoFont(26, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(spacing: 12) {
                     ForEach(Array(card.options.enumerated()), id: \.offset) { index, option in
-                        DuoChoiceTile(
-                            index: index + 1,
+                        DuoOptionCard(
                             title: option,
                             state: tileState(for: index, option: option),
-                            isEnabled: !isLocked
+                            isEnabled: !isLocked,
+                            accessibilityHintText: "Option \(index + 1)"
                         ) {
-                            Haptics.tap()
                             selected = index
                         }
                     }
@@ -40,17 +39,35 @@ struct MCQCardView: View {
         }
     }
 
-    private func tileState(for index: Int, option: String) -> DuoChoiceState {
+    private func tileState(for index: Int, option: String) -> DuoOptionState {
         guard let feedback else {
             return selected == index ? .selected : .idle
         }
-        let isCorrectOption = option.compare(feedback.correctAnswer, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        let isCorrectOption = option.compare(
+            feedback.correctAnswer,
+            options: [.caseInsensitive, .diacriticInsensitive]
+        ) == .orderedSame
         if selected == index {
             return feedback.isCorrect ? .correct : .wrong
         }
-        if isCorrectOption {
+        if isCorrectOption && !feedback.isCorrect {
             return .revealedCorrect
         }
-        return .idle
+        return .faded
     }
+}
+
+#Preview("MCQ") {
+    MCQCardView(
+        card: MCQCard(
+            id: "mcq-1",
+            type: "mcq",
+            prompt: "What does a loss function measure?",
+            options: ["Model error", "Learning rate", "Batch size", "Epoch count"]
+        ),
+        selected: .constant(0),
+        feedback: nil,
+        isLocked: false
+    )
+    .background(DuoTheme.snow)
 }
