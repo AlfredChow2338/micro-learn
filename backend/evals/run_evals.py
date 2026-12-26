@@ -12,6 +12,8 @@ from app.generators.factory import get_generator
 from evals.graders import grade_exercise_set
 
 DATASET_PATH = Path(__file__).resolve().parent / "dataset.json"
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+PRIMARY_FIXTURE = BACKEND_ROOT / "tests" / "fixtures" / "agent_evals_20kb.txt"
 
 
 @dataclass
@@ -24,6 +26,18 @@ class CaseResult:
     detail: str
 
 
+def _extract_section(text: str, start: str, end: str | None) -> str:
+    start_at = text.find(start)
+    if start_at < 0:
+        raise ValueError(f"Section start not found: {start}")
+    end_at = text.find(end, start_at + len(start)) if end else -1
+    excerpt = text[start_at:end_at] if end_at >= 0 else text[start_at:]
+    cleaned = excerpt.strip()
+    if not cleaned:
+        raise ValueError(f"Section '{start}' was empty")
+    return cleaned
+
+
 def load_dataset(path: Path = DATASET_PATH) -> list[dict[str, str]]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
@@ -32,7 +46,18 @@ def load_dataset(path: Path = DATASET_PATH) -> list[dict[str, str]]:
     for item in raw:
         if not isinstance(item, dict):
             raise ValueError("dataset entries must be objects")
-        cases.append({str(key): str(value) for key, value in item.items()})
+        case = {str(key): str(value) for key, value in item.items()}
+        fixture = case.get("fixture")
+        if fixture:
+            fixture_path = BACKEND_ROOT / fixture
+            text = fixture_path.read_text(encoding="utf-8")
+            start = case.get("section_start")
+            if start:
+                text = _extract_section(text, start, case.get("section_end"))
+            case["text"] = text
+        if not case.get("text"):
+            raise ValueError(f"Eval case {case.get('id')} has no text")
+        cases.append(case)
     return cases
 
 

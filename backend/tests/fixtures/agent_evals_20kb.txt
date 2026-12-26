@@ -1,0 +1,767 @@
+Agent Evals, Step by Step
+
+Agent Evals, Step by Step · Eric W
+Evaluate LLM agents in Python with code graders, LLM judges, DeepEval and Inspect AI
+Edition: First edition, December 2026
+Written: 2026-12-09 / verified 2026-12-09
+Verified with: LangChain 1.5.3, langchain-deepseek 1.2.1, pytest 9.2.0, deepeval 4.3.7, inspect-ai 0.3.296,
+Python 3.12
+
+Outputs recorded with: DeepSeek (OpenAI-compatible endpoint), thinking off; recorded under the name
+deepseek-chat, the same model, model name sent now: deepseek-flash
+
+Code repository: https://github.com/airplanecraft/books-agent-evals.git
+Code: MIT License
+Text © 2026 Eric W. All rights reserved.
+Errata: ERRATA.md and issues in the code repository.
+
+Preface
+You change one sentence in an agent's prompt and run it a few times. It seems better. Two
+weeks later a customer writes that it refunded an order it should have refused, and nobody
+can say when that started. Agents make this hard: they act over many steps, call tools,
+
+change things in the world, and give a different answer each time you ask. A test that checks
+one string against another does not fit.
+
+Evaluating an agent means writing down, before you look at any answer, what a good result
+is, running the agent on a set of tasks, and scoring what it did. The scores can come from
+
+code, from another model that reads the transcript (an LLM judge), or from a person. Which
+one you use depends on what you are checking. This book teaches all three, and when to
+trust each.
+
+What you build
+The book follows one program from the first page to the last. Quillstead is the after-sales
+
+assistant of a small, made-up stationery shop. It answers customers, looks up orders, refunds
+them, changes delivery addresses and hands hard cases to a person. It keeps its orders in a
+small SQLite database, so we can check what it said against what it did.
+
+We left defects in Quillstead on purpose, and each one is found with a different way of scor‐
+ing. We put them in the tools, in the program around the agent and in two sentences of its
+
+instructions. They are not faults of the model. They are a refund tool that reports success
+without writing anything, a policy that does not say how many days, a lookup that does not
+check whose order it is, a payment service that fails half the time, an app that forgets the
+first half of a conversation, and a hand-off reply that tells the customer nothing. Real
+
+projects have defects of these kinds, and a model that follows instructions well does not
+make them go away.
+
+By the end you can build a set of 40 to 60 tasks for your own agent, score it with code and
+
+with an LLM judge that you have checked against labels, run every change several times and
+say how sure you are that it helped, and put the whole thing into a test run that can stop a
+bad change. You do it by hand first (chapters 2 to 9), then with two open-source tools,
+
+DeepEval and Inspect AI (chapters 11 to 13). Chapter 10 maps the other tools. Chapter 14
+builds an evaluation for an agent you have not seen before.
+Agent Evals, Step by Step
+
+3
+
+What the book leaves out
+We do not evaluate models themselves: no MMLU runs, and the leaderboards get one section
+that teaches you to read them. We do not cover RAG metrics, red teaming, or agents that
+
+run for hours in a sandbox. We do not set up a tracing platform. We use only open-source
+
+tools that run on your own machine without an account. The one account you may want is a
+DeepSeek key, and only for live runs.
+
+What did not work
+Some experiments in this book did not end in a fix, and we kept them in. The judge tests of
+chapter 6 did not show the biases we went looking for. In chapter 7 a change to the judge's
+rubric cannot be shown to be better, because the held-out replies hold too few failures. In
+
+chapter 11 a ready-made judge and our own judge agree with the labels to different degrees,
+and the chapter says how little that settles. Chapter 12 has a recording that would not re‐
+play the same way twice. In chapter 14 a prompt sentence meant to make the agent ask
+
+questions fixed some tasks and broke another, and the judge there was not calibrated to our
+satisfaction. We think you learn more from a small failure shown with its numbers than
+from a clean run.
+
+What we did not do properly
+Read this part before you trust a number.
+The tasks and the labels were made by AI. An AI model drafted the first versions of the
+
+tasks in chapter 3 and sorted out the weak ones. The labels in chapters 7 and 14, which the
+judge is checked against, were also written by an AI. With the author's permission, a sepa‐
+rate Claude model did the labelling. It was given the labelling rules and the replies, and it
+
+never saw what the judge had answered. It is a stand-in for a person. A real project should
+have someone who knows the business draft the tasks and mark the labels, because that per‐
+son decides what "good" means for you.
+
+The judge and the agent are the same model. Both are deepseek-flash . A judge may
+favour answers that look like its own. Chapter 6 says so and does not test it.
+One recording, one model. Every output comes from one set of runs. With another model
+or another day, the numbers will differ.
+
+4
+
+Agent Evals, Step by Step
+
+Why DeepSeek
+Every model call goes to DeepSeek through its OpenAI-compatible interface, with the model
+deepseek-flash and its thinking mode turned off, because it costs little. We made the first
+
+recordings under the older name deepseek-chat , which DeepSeek answered with the same
+model in the same mode (the replies say deepseek-flash ). The code sends the current
+
+name, and the replay finds the recordings either way. Chapter 10 also runs
+deepseek-v4-pro to compare two models. The evaluation ideas do not depend on the mod‐
+el. If you use another provider, change the model name and the address in common.py .
+
+Where the outputs come from
+Each output in the book comes from a real run, made on 9 and 10 December 2026. Chapters
+1 to 8 were recorded on the 9th, chapters 11 to 14 on the 10th, and chapters 9 and 10 on
+
+both days. The recordings are saved in the code repository, so you can replay them with no
+key and no cost. A run that you make yourself will give different numbers, because models
+give different answers each time. Chapter 5 shows how big the differences are.
+
+The whole recording, with every re-run and every wrong turn, cost about 3.5 US dollars in
+
+model calls, taken from the usage log in the repository. We did not price one clean run of all
+the examples, so we cannot tell you what a fresh run of the book costs. Replaying costs
+nothing.
+
+Versions and independence
+The versions are on the edition page. The code was checked with Python 3.12, LangChain
+1.5.3, DeepEval 4.3.7 and Inspect AI 0.3.296. Newer versions may behave differently, and
+the repository will say where.
+
+DeepSeek, Anthropic, LangChain, DeepEval, Inspect AI, MLflow, Langfuse, pytest, GitHub
+and the other product names in this book belong to their owners. The book is not connected
+with any of them. Quillstead is an invented name.
+
+Agent Evals, Step by Step
+
+5
+
+How to use this book
+Who it is for
+You should be able to read a Python function, install a package with pip , make a virtual
+
+environment and use git. You do not need to know an agent framework, pytest or statistics.
+
+The book teaches the little pytest and counting it uses. If you can read the code listing below
+without help, you are ready.
+
+def total(prices):
+return sum(p for p in prices if p > 0)
+
+If you cannot, read a short Python tutorial first, then come back.
+Two kinds of reader get the most from the book. The first is new to agents and wants to
+know how a test of one works. The second has built an agent already and cannot tell
+
+whether the last prompt change helped. This book is not for you if you want to compare
+
+models on public benchmarks, or if your agent runs for hours in a sandbox. Chapter 10 says
+where to go for those.
+
+Two ways to read
+The book has 14 chapters. If you are new to this, read them in order and skip every section
+marked {advanced} . If you have built agents before, read everything. If you already have
+an agent and want only the method, read the overview in section 1.1, section 1.3 (it gets
+Quillstead running), then go to chapter 2.
+
+Each chapter says in its first lines which chapters it needs. Table 1 lists them with what each
+chapter makes.
+
+6
+
+Agent Evals, Step by Step
+
+Chapter Title
+
+Needs
+
+You make
+
+1
+
+Why Evaluate an Agent
+
+none
+
+Quillstead running, and a picture of the
+
+2
+
+Your First Eval, Taken Apart
+
+1
+
+five tasks, one check and one saved run
+
+3
+
+Building the Task Set
+
+2
+
+60 tasks with expected end states, 20 held
+out
+
+4
+
+Code Graders
+
+3
+
+a runner with a clean shop per task, and two
+graders
+
+5
+
+Trials and Error Bars
+
+4
+
+repeated trials and a range around a pass rate
+
+6
+
+LLM as a Judge
+
+4
+
+a judge for the replies that code cannot grade
+
+7
+
+Labels and Judge Calibration
+
+5, 6
+
+60 labelled replies and a judge checked
+against them
+
+8
+
+Grading the Trajectory
+
+4, 6
+
+graders that read the tool calls
+
+9
+
+Multi-turn Evals and Simulated
+Users
+
+6, 8
+
+whole conversations played by a second
+model
+
+10
+
+Open-Source Tools and Public
+Benchmarks
+
+4, 5, 6, 9 a map of other tools, and two models com‐
+pared on your tasks
+
+11
+
+DeepEval: Evals as Tests
+
+3, 4, 6
+
+one check moved into DeepEval
+
+12
+
+DeepEval: Spans, Agent Metrics
+and CI
+
+5, 8, 11
+
+a record of each run's steps and a gate that
+can fail a build
+
+13
+
+Inspect AI: Tasks, Solvers, Scorers 4, 5, 11
+
+14
+
+Capstone: An Eval Suite for a New 3 to 8, 12 an eval suite for an agent you have not seen
+Agent
+
+whole book
+
+the same eval written in Inspect AI
+
+Each chapter has seven parts: what you will build, the idea with a figure, the code, the out‐
+put, common mistakes, a one-page cheat sheet, and a self-check with exercises.
+
+The code
+The code is in the repository https://github.com/airplanecraft/
+
+books-agent-evals.git . Clone it, open a terminal in its top folder and run every example
+
+from there. You need Python 3.12.
+
+Agent Evals, Step by Step
+
+7
+
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+OFFLINE=1 python ch01/hello_agent.py
+
+requirements.txt pins every package to the version the book was checked with. DeepEval
+
+4.3.7 (chapters 11 and 12) and Inspect AI 0.3.296 (chapter 13) are in it and bring many oth‐
+er packages, so the install takes a while.
+Offline. With OFFLINE=1 an example replays the recording we made. It needs no network
+and no key, and it prints what the book shows. To be sure that no key is read, also point
+BOOK_ENV at a file that does not exist:
+
+OFFLINE=1 BOOK_ENV=/nonexistent python ch02/first_eval.py
+
+Live. To run an example for real, put DEEPSEEK_API_KEY= and your key into .env , and
+leave OFFLINE out. The numbers will differ from ours. Live runs cost money. Before you run
+a whole chapter, ask yourself whether the replay answers your question.
+
+Recording again. RECORD=1 makes a new recording for an example and overwrites the
+
+saved one. Do this only when you have changed the example, and know it costs money. The
+recordings in the book cost about 3.5 US dollars in all, including every re-run (see the pref‐
+ace for what that figure leaves out).
+
+Four things differ in later chapters. Chapters 11 and 12 start the deepeval command line.
+DeepEval sends usage data unless you opt out, and it reports before it loads your files, so put
+the variable in front of the command:
+
+DEEPEVAL_TELEMETRY_OPT_OUT=1 BOOK_CASSETTE=replay/ch11/test_deepeval.json
+↪ OFFLINE=1 deepeval test run ch11/test_deepeval.py
+
+The other DeepEval examples that start from python ch11/... or python ch12/... set it
+for you. Chapter 12's traced_runs.py also needs its recording named:
+OFFLINE=1 BOOK_CASSETTE=replay/ch12/traced_runs.json python ch12/traced_runs.py
+
+Chapter 13 starts a small local server that answers Inspect AI's model calls. Run it as
+
+OFFLINE=1 python ch13/quillstead_task.py . The file refuses to run with neither
+
+OFFLINE=1 nor RECORD=1 . Each run writes a log file into data/ch13_logs/ , so keep that
+
+8
+
+Agent Evals, Step by Step
+
+folder. Each chapter folder has a README.md that lists its files and commands.
+
+Shared folders
+No chapter imports another chapter's code, with a few named exceptions, so each chapter
+folder can be copied out and run alone. Three folders at the top are shared. quillstead/ is
+the agent under test, with its shop and its switchable defects, and every chapter imports it.
+
+harness/ holds the evaluation code that chapters 3 and 4 introduce, namely loading tasks
+
+and running trials, and the later chapters reuse it. replay/ holds the recordings that
+
+OFFLINE=1 plays back. Chapter 1 explains the four parts of quillstead/ that you use.
+
+Safety
+Never commit .env . The repository ignores it, but check before you push. The agents in this
+book change only an in-memory database, and they have no tool that touches your files or
+runs commands, so a wrong answer cannot delete anything on your disk. Your own agent
+may differ, so run it in a folder or sandbox you can lose.
+
+Conventions
+Code is always in a monospace font. Output that a program printed is in a block marked as
+
+output, and it is a real recording. Three kinds of box mark notes, pitfalls and advanced sec‐
+tions. New terms are in bold where they are explained, once. Listings and figures are num‐
+bered by chapter: Listing 3.2 is the second listing of chapter 3, and Figure 3.1 is its first
+figure.
+
+Feedback
+Report errors and unclear passages as issues in the code repository. We list corrections in
+ERRATA.md .
+
+Agent Evals, Step by Step
+
+9
+
+Contents
+Preface
+
+3
+
+How to use this book
+
+6
+
+Chapter 1
+
+Why Evaluate an Agent
+
+11
+
+Chapter 2
+
+Your First Eval, Taken Apart
+
+35
+
+Chapter 3
+
+Building the Task Set
+
+50
+
+Chapter 4
+
+Code Graders
+
+68
+
+Chapter 5
+
+Trials and Error Bars
+
+89
+
+Chapter 6
+
+LLM as a Judge
+
+109
+
+Chapter 7
+
+Labels and Judge Calibration
+
+129
+
+Chapter 8
+
+Grading the Trajectory
+
+148
+
+Chapter 9
+
+Multi-turn Evals and Simulated Users
+
+164
+
+Chapter 10
+
+Open-Source Tools and Public Benchmarks
+
+179
+
+Chapter 11
+
+DeepEval: Evals as Tests
+
+193
+
+Chapter 12
+
+DeepEval: Spans, Agent Metrics and CI
+
+209
+
+Chapter 13
+
+Inspect AI: Tasks, Solvers, Scorers
+
+227
+
+Chapter 14
+
+Capstone: An Eval Suite for a New Agent
+
+242
+
+Answers to the self-checks
+
+256
+
+Glossary
+
+267
+
+10
+
+Agent Evals, Step by Step
+
+Chapter 1
+
+Why Evaluate an Agent
+Code for this chapter: https://github.com/airplanecraft/books-agent-evals/tree/main/ch01
+Read first: nothing, start here
+
+This chapter does three things. It shows, with three short recordings, that reading an agent's
+replies does not tell you whether the agent works. It gives you one picture of the whole
+book. And it gets Quillstead running on your machine, the agent that every later chapter
+tests.
+
+An agent is a program in which a language model decides what to do next and asks your
+code to do it. We write no scoring code in this chapter and report no pass rate. That starts in
+chapter 2. If you already have an agent and only want the method, read section 1.1, then
+
+the install in section 1.3 and the short sections 1.4 and 1.5, and go on to chapter 2. The code
+is in the folder ch01/ , plus common.py , offline.py and the folder quillstead/ at the
+top of the repository.
+
+1.1 The book in one picture
+Quillstead is the after-sales assistant of a small, made-up stationery shop. A customer writes
+to it. It looks up an order, refunds it, changes a delivery address, or hands the case to a per‐
+son. Everything it changes goes into a small database, so we can check what it did and not
+only what it said. Section 1.3 runs it.
+
+To evaluate an agent is to test it on purpose. You give it a job, let it do the job, and score
+the result against a standard that you wrote down before you looked. People call this an
+
+eval. We call the job, together with its standard, a task, and the part that scores it a grader.
+Section 1.2 defines the three words after you have seen why you need them.
+
+Figure 1.1 draws one eval as a line with five stops. A task goes to the agent, and the agent
+runs once. The run leaves a record of what the agent said and did, and a shop whose data‐
+base may have changed. A grader reads both and gives a score. Many scores become one
+number.
+
+Agent Evals, Step by Step
+
+11
+
+What to test
+
+Which part
+
+Who grades
+
+Can you trust it
+
+tasks, how many,
+
+end state, steps,
+
+code, an LLM judge,
+
+runs, error bars,
+
+which stay unseen
+
+or whole chat
+
+or a person
+
+checked judges
+
+task
+
+agent
+
+record
+
+grader
+
+number
+
+a customer request
+
+runs once
+
+said, did, shop after
+
+reads, then scores
+
+many scores, one number
+
+What runs it
+your own scripts, DeepEval, or Inspect AI
+
+Figure 1.1 One eval is a line from a task to a number. Five questions around the line decide whether the
+number is worth trusting.
+
+The number is only as good as five choices around the line. They are what to test, which
+part of the run to grade, who grades, whether to trust the number, and what runs it all.
+Figure 1.2 shows which chapter answers each.
+
+Three kinds of grader exist, and they do not carry the same weight. The table says who has
+the final word.
+Grader
+
+What decides the score
+
+When it has the last word
+
+Code (chap‐
+ter 4)
+
+Conditions that you wrote in
+Python.
+
+When the standard is a fact you can check, such as a
+row in the refunds table. It sees only what you
+thought to check.
+
+LLM judge
+(chapter 6)
+
+Another model that reads the
+run and follows your written
+rules.
+
+Only after you have checked it against human labels
+(chapter 7).
+
+Human label
+(chapter 7)
+
+A person who follows written
+rules.
+
+When a person and a machine disagree, the person
+wins. People also disagree with each other, so they
+must first agree on the rules.
+
+12
+
+Agent Evals, Step by Step
+
+Anthropic's engineering article "Demystifying evals for AI agents" has a section on how evals
+fit with other methods. Our table summarizes it.
+The whole line
+first eval
+
+ch 2
+
+capstone
+
+ch 14
+
+ch 3
+
+balanced set
+
+ch 3
+
+holdout set
+
+ch 3
+
+ch 4
+
+LLM judge
+
+ch 6
+
+human labels
+
+ch 7
+
+ch 4
+
+tool calls
+
+ch 8
+
+whole chat
+
+ch 9
+
+ch 5
+
+error bars
+
+ch 5
+
+judge check
+
+ch 7
+
+ch 2 to 9
+
+other tools
+
+ch 10
+
+DeepEval
+
+What to test
+eval suite
+
+Who grades
+code graders
+
+Which part
+end state
+
+Can you trust it
+repeat runs
+
+What runs it
+own scripts
+
+ch 11, 12
+
+Inspect AI
+
+ch 13
+
+Figure 1.2 The chapter map. Each cell names a part of the book and the chapter that teaches it.
+
+Method
+
+Use it when
+
+What it lacks
+
+Eval
+
+Before launch, and on
+every change.
+
+It costs effort to build and to keep up to date. It
+can give false confidence if the tasks do not
+look like real use.
+
+Production monitoring
+(watching the live agent)
+
+After launch.
+
+Problems reach users before you see them. The
+signals are noisy.
+
+A/B test (two versions for You have enough traffic It is slow, and it tests only what you ship.
+different users)
+to compare two versions.
+User feedback
+
+Always.
+
+Reading records by hand
+
+Always, a few each week. It is slow, it does not scale, and readers differ.
+
+Agent Evals, Step by Step
+
+It is sparse and mostly reports severe problems.
+Users rarely say why.
+
+13
+
+Langfuse, Opik and Phoenix are tracing platforms, tools that record every run of a live
+
+agent, and evaluation is one of their features. This book does not teach them. Chapter 10
+says which part of the line each one covers.
+You can run an eval in three ways. You can write the script yourself, which is what chapters
+2 to 9 do. You can use DeepEval, a library that works like pytest and is built for testing LLM
+apps (chapters 11 and 12). Or you can use Inspect AI, a framework built around tasks that
+you run from the command line (chapter 13). Both libraries are open source and run on
+your own machine.

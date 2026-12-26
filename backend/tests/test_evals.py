@@ -4,7 +4,7 @@ from app.config import Settings
 from app.generators.factory import get_generator
 from app.tracing import TRACE_FIELDS, read_generation_traces
 from evals.graders import grade_exercise_set
-from evals.run_evals import load_dataset, run_evals
+from evals.run_evals import PRIMARY_FIXTURE, load_dataset, run_evals
 
 
 def test_trace_logger_writes_required_fields(tmp_path: Path) -> None:
@@ -98,7 +98,10 @@ def test_offline_eval_runner_passes_golden_dataset(tmp_path: Path) -> None:
         trace_log_path=tmp_path / "traces" / "generation_traces.jsonl",
     )
     dataset = load_dataset()
-    assert 4 <= len(dataset) <= 5
+    assert dataset[0]["id"] == "agent-evals-20kb"
+    assert dataset[0]["text"] == PRIMARY_FIXTURE.read_text(encoding="utf-8")
+    assert PRIMARY_FIXTURE.stat().st_size < 20 * 1024
+    assert any(case["id"] == "agent-evals-preface" for case in dataset)
     results = run_evals(live=False, settings=settings)
     assert results
     assert all(result.passed for result in results), [result.detail for result in results if not result.passed]

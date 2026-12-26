@@ -1,5 +1,28 @@
 [
   {
+    "id": "agent-evals-20kb",
+    "title": "Agent Evals, Step by Step",
+    "source_type": "txt",
+    "primary": "true",
+    "fixture": "tests/fixtures/agent_evals_20kb.txt"
+  },
+  {
+    "id": "agent-evals-preface",
+    "title": "Agent evals preface",
+    "source_type": "txt",
+    "fixture": "tests/fixtures/agent_evals_20kb.txt",
+    "section_start": "Evaluating an agent means writing down",
+    "section_end": "What you build"
+  },
+  {
+    "id": "agent-evals-deepseek",
+    "title": "Why DeepSeek",
+    "source_type": "txt",
+    "fixture": "tests/fixtures/agent_evals_20kb.txt",
+    "section_start": "Why DeepSeek",
+    "section_end": "Where the outputs come from"
+  },
+  {
     "id": "photosynthesis-notes",
     "title": "Photosynthesis notes",
     "source_type": "txt",
@@ -10,23 +33,5 @@
     "title": "Cache-aside design",
     "source_type": "txt",
     "text": "Cache-aside keeps the application in control of cache reads and writes. On a read miss the service loads the row from the database and then stores it in Redis. Writes update the database first and then invalidate the stale cache key. A short TTL limits how long a missed invalidation can serve old data. Hot keys should be protected with request coalescing so a stampede does not overwhelm the database."
-  },
-  {
-    "id": "gradient-descent",
-    "title": "Gradient descent",
-    "source_type": "txt",
-    "text": "Gradient descent updates model weights in the opposite direction of the loss gradient. The learning rate controls the step size and can cause divergence if it is too large. Stochastic gradient descent estimates the gradient from a mini-batch instead of the full dataset. Momentum accumulates a velocity term that smooths noisy updates. Early stopping halts training when validation loss stops improving."
-  },
-  {
-    "id": "tcp-handshake",
-    "title": "TCP handshake",
-    "source_type": "txt",
-    "text": "TCP establishes a connection with a three-way handshake of SYN, SYN-ACK, and ACK. Sequence numbers let the receiver reorder packets and detect loss. Flow control uses a sliding window so a fast sender cannot overrun a slow receiver. Congestion control reduces the window when packet loss suggests the network is overloaded. A FIN exchange tears the connection down after both sides finish sending."
-  },
-  {
-    "id": "transformer-attention",
-    "title": "Transformer attention",
-    "source_type": "txt",
-    "text": "Self-attention lets each token weigh every other token in the same sequence. Query, key, and value projections turn embeddings into comparable vectors. Scaled dot-product attention divides scores by the square root of the key dimension. Multi-head attention runs several projections in parallel and concatenates the results. Positional encodings inject order because attention itself is permutation invariant."
   }
 ]
