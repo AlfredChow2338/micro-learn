@@ -3,7 +3,6 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-
 DeckStatus = Literal["processing", "ready", "failed"]
 SourceType = Literal["pdf", "txt", "png"]
 CardType = Literal["mcq", "fill_blank", "concept_card"]

@@ -3,6 +3,8 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -10,7 +12,8 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = "gpt-4o-mini"
-    microlearn_data_dir: Path = Path(__file__).resolve().parent.parent / "data"
+    microlearn_data_dir: Path = BACKEND_ROOT / "data"
+    trace_log_path: Path = BACKEND_ROOT / "traces" / "generation_traces.jsonl"
     max_upload_bytes: int = 10 * 1024 * 1024
     default_session_cards: int = 5
     session_target_seconds: int = 60

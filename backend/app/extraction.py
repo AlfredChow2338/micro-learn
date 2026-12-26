@@ -114,8 +114,9 @@ def _extract_png_with_vision(path: Path, settings: Settings) -> str:
             }
         ],
     }
+    api_key = settings.llm_api_key or ""
     headers = {
-        "Authorization": f"Bearer {settings.llm_api_key}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     url = settings.llm_base_url.rstrip("/") + "/chat/completions"

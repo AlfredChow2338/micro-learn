@@ -4,5 +4,9 @@ from app.schemas import GeneratedExerciseSet
 
 
 class ExerciseGenerator(Protocol):
-    def generate(self, text: str, title: str) -> GeneratedExerciseSet:
+    provider: str
+    model: str
+    prompt_version: str
+
+    def generate(self, text: str, title: str, *, source_type: str = "txt") -> GeneratedExerciseSet:
         """Turn extracted study text into typed micro-exercise cards."""

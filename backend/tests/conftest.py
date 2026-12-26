@@ -1,11 +1,12 @@
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw, ImageFont
-
 from app.config import Settings
 from app.main import create_app
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw, ImageFont
 
 STUDY_TEXT = """Photosynthesis converts light energy into chemical energy in plants.
 Chlorophyll absorbs sunlight mainly in the blue and red wavelengths.
@@ -28,7 +29,8 @@ def build_simple_pdf(text: str) -> bytes:
     objects = [
         b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
         b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
-        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
         b"4 0 obj << /Length %d >> stream\n" % len(stream) + stream + b"\nendstream endobj\n",
         b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
     ]
@@ -65,11 +67,12 @@ def settings(tmp_path: Path) -> Settings:
     return Settings(
         microlearn_data_dir=tmp_path / "data",
         llm_api_key=None,
+        trace_log_path=tmp_path / "traces" / "generation_traces.jsonl",
     )
 
 
 @pytest.fixture
-def client(settings: Settings) -> TestClient:
+def client(settings: Settings) -> Iterator[TestClient]:
     app = create_app(settings)
     with TestClient(app) as test_client:
         yield test_client
@@ -96,16 +99,16 @@ def sample_png(tmp_path: Path) -> Path:
     return path
 
 
-def wait_for_deck(client: TestClient, deck_id: str, timeout_loops: int = 20) -> dict:
+def wait_for_deck(client: TestClient, deck_id: str, timeout_loops: int = 20) -> dict[str, Any]:
     for _ in range(timeout_loops):
         decks = client.get("/v1/decks").json()["decks"]
         match = next(deck for deck in decks if deck["id"] == deck_id)
         if match["status"] in {"ready", "failed"}:
-            return match
+            return dict(match)
     raise AssertionError(f"Deck {deck_id} did not finish processing")
 
 
-def upload_txt(client: TestClient, sample_txt: Path, title: str = "Photosynthesis") -> dict:
+def upload_txt(client: TestClient, sample_txt: Path, title: str = "Photosynthesis") -> dict[str, Any]:
     with sample_txt.open("rb") as handle:
         response = client.post(
             "/v1/materials",
@@ -118,8 +121,10 @@ def upload_txt(client: TestClient, sample_txt: Path, title: str = "Photosynthesi
     return deck
 
 
-def card_payload(client: TestClient, card_id: str) -> dict:
-    db = client.app.state.db
+def card_payload(client: TestClient, card_id: str) -> dict[str, Any]:
+    db = client.app.state.db  # type: ignore[attr-defined]
     card = db.get_card(card_id)
     assert card is not None
-    return card["payload"]
+    payload = card["payload"]
+    assert isinstance(payload, dict)
+    return payload

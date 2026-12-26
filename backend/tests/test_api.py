@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
 
@@ -96,7 +97,13 @@ def test_reject_invalid_file_type(client: TestClient, tmp_path: Path) -> None:
     with bogus.open("rb") as handle:
         response = client.post(
             "/v1/materials",
-            files={"file": ("notes.docx", handle, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            files={
+                "file": (
+                    "notes.docx",
+                    handle,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
         )
     assert response.status_code == 400
     assert "Unsupported file type" in response.json()["detail"]
@@ -137,9 +144,11 @@ def test_create_five_card_session(client: TestClient, sample_txt: Path) -> None:
             assert len(card["explanation"].split()) <= 60
 
 
-def _answer_card(client: TestClient, session_id: str, card: dict, *, correct: bool) -> dict:
+def _answer_card(
+    client: TestClient, session_id: str, card: dict[str, Any], *, correct: bool
+) -> dict[str, Any]:
     payload = card_payload(client, card["id"])
-    body: dict = {"card_id": card["id"]}
+    body: dict[str, Any] = {"card_id": card["id"]}
     if card["type"] == "mcq":
         index = payload["correct_index"]
         body["selected_option_index"] = index if correct else (index + 1) % 4
@@ -149,20 +158,22 @@ def _answer_card(client: TestClient, session_id: str, card: dict, *, correct: bo
         body["self_rating"] = "got_it" if correct else "review_again"
     response = client.post(f"/v1/sessions/{session_id}/answers", json=body)
     assert response.status_code == 200, response.text
-    return response.json()
+    payload = response.json()
+    assert isinstance(payload, dict)
+    return payload
 
 
 def test_grade_all_card_types_and_complete(client: TestClient, sample_txt: Path) -> None:
     deck = upload_txt(client, sample_txt)
     session = client.post("/v1/sessions", json={"deck_id": deck["id"], "card_count": 8}).json()
-    by_type: dict[str, list] = {"mcq": [], "fill_blank": [], "concept_card": []}
+    by_type: dict[str, list[dict[str, Any]]] = {"mcq": [], "fill_blank": [], "concept_card": []}
     for card in session["cards"]:
         by_type[card["type"]].append(card)
     for card_type in by_type:
         assert len(by_type[card_type]) >= 2, by_type
 
     seen_incorrect = False
-    for card_type, cards in by_type.items():
+    for _card_type, cards in by_type.items():
         correct_result = _answer_card(client, session["session_id"], cards[0], correct=True)
         assert correct_result["is_correct"] is True
         assert correct_result["explanation"]
@@ -200,7 +211,7 @@ def test_grade_all_card_types_and_complete(client: TestClient, sample_txt: Path)
 def test_retry_missed_items(client: TestClient, sample_txt: Path) -> None:
     deck = upload_txt(client, sample_txt)
     session = client.post("/v1/sessions", json={"deck_id": deck["id"]}).json()
-    missed_ids = []
+    missed_ids: list[str] = []
     for index, card in enumerate(session["cards"]):
         correct = index >= 2
         _answer_card(client, session["session_id"], card, correct=correct)

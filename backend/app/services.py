@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +70,7 @@ def process_deck(db: Database, settings: Settings, deck_id: str, pasted_text: st
                 raise ExtractionError("Uploaded file is missing")
             text = extract_text(Path(stored), deck["source_type"], settings)
         generator = get_generator(settings)
-        generated = generator.generate(text, deck["title"])
+        generated = generator.generate(text, deck["title"], source_type=str(deck["source_type"]))
         payloads = [card.model_dump() for card in generated.cards]
         if len(payloads) < 1:
             raise ExtractionError("No exercises could be generated")
@@ -190,10 +190,10 @@ def complete_session(db: Database, session_id: str) -> SessionCompleteResponse:
     answers = {a["card_id"]: a for a in db.list_answers(session_id)}
     started = datetime.fromisoformat(session["started_at"])
     if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
+        started = started.replace(tzinfo=UTC)
     elapsed = session.get("elapsed_seconds")
     if elapsed is None:
-        elapsed = max(0.0, (datetime.now(timezone.utc) - started).total_seconds())
+        elapsed = max(0.0, (datetime.now(UTC) - started).total_seconds())
         db.complete_session(session_id, elapsed)
 
     missed_items: list[MissedItem] = []

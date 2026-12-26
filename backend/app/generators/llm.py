@@ -8,12 +8,15 @@ from app.config import Settings
 from app.generators.fallback import FallbackExerciseGenerator
 from app.schemas import GeneratedExerciseSet
 
+PROMPT_VERSION = "llm-v1"
+
 SYSTEM_PROMPT = """You write 60-second micro-revision exercises from study notes.
 Rules:
 - Short stems only. No trivia padding.
-- Mix three types: mcq, fill_blank, concept_card.
-- mcq: exactly 4 options, one clearly correct, short explanation.
-- fill_blank: prompt contains ____ once; exactly 4 word chips including the answer.
+- Mix three types: mcq, fill_blank, concept_card. Include every type at least once.
+- Keep prompts unique across the set.
+- mcq: stem <= 180 characters, exactly 4 distinct non-empty options, correct_index 0..3, short explanation.
+- fill_blank: prompt contains ____ once; exactly 4 distinct word chips including the answer.
 - concept_card: title, explanation of at most 60 words, and a one-line rule_of_thumb.
 - Produce 6 to 8 cards covering the source material.
 - Return JSON only matching the schema.
@@ -21,15 +24,28 @@ Rules:
 
 
 class LLMExerciseGenerator:
+    provider = "openai-compatible"
+    prompt_version = PROMPT_VERSION
+
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.model = settings.llm_model
         self._fallback = FallbackExerciseGenerator()
+        self.last_provider = self.provider
+        self.last_model = self.model
+        self.last_prompt_version = self.prompt_version
 
-    def generate(self, text: str, title: str) -> GeneratedExerciseSet:
+    def generate(self, text: str, title: str, *, source_type: str = "txt") -> GeneratedExerciseSet:
+        self.last_provider = self.provider
+        self.last_model = self.model
+        self.last_prompt_version = self.prompt_version
         try:
             return self._generate_remote(text, title)
         except Exception:
-            return self._fallback.generate(text, title)
+            self.last_provider = self._fallback.provider
+            self.last_model = self._fallback.model
+            self.last_prompt_version = self._fallback.prompt_version
+            return self._fallback.generate(text, title, source_type=source_type)
 
     def _generate_remote(self, text: str, title: str) -> GeneratedExerciseSet:
         schema = GeneratedExerciseSet.model_json_schema()
@@ -57,7 +73,8 @@ class LLMExerciseGenerator:
         with httpx.Client(timeout=60.0) as client:
             response = client.post(url, json=payload, headers=headers)
             response.raise_for_status()
-            content = response.json()["choices"][0]["message"]["content"]
+            body = response.json()
+            content = body["choices"][0]["message"]["content"]
         parsed = json.loads(content)
         result = GeneratedExerciseSet.model_validate(parsed)
         if len(result.cards) < 5:

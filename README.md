@@ -17,7 +17,9 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 Health check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)  
 OpenAPI: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
-PNG extraction uses local Tesseract OCR. On Debian/Ubuntu: `sudo apt-get install tesseract-ocr`. Optional LLM generation:
+PNG extraction uses local Tesseract OCR. On Debian/Ubuntu: `sudo apt-get install tesseract-ocr`.
+
+Optional LLM generation uses any OpenAI-compatible API. Never commit a real key.
 
 ```bash
 export LLM_API_KEY=...
@@ -25,14 +27,40 @@ export LLM_BASE_URL=https://api.openai.com/v1
 export LLM_MODEL=gpt-4o-mini
 ```
 
+DeepSeek:
+
+```bash
+export LLM_API_KEY=...
+export LLM_BASE_URL=https://api.deepseek.com/v1
+export LLM_MODEL=deepseek-chat
+```
+
 If `LLM_API_KEY` is unset, a deterministic local generator is used.
 
-### Tests
+Generation traces are written as JSONL to `backend/traces/generation_traces.jsonl` (`TRACE_LOG_PATH` overrides the path).
+
+### Tests and verification
 
 ```bash
 cd backend
 source .venv/bin/activate
 pytest
+python -m evals.run_evals
+```
+
+The full local loop (ruff, strict mypy, pytest, offline evals) is:
+
+```bash
+./scripts/verify.sh
+# or
+make verify
+```
+
+Live evals, when a key is available:
+
+```bash
+cd backend
+python -m evals.run_evals --live
 ```
 
 ## iOS
