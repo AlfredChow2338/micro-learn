@@ -36,6 +36,10 @@ enum DuoTheme {
     static let beeGoldShine = Color(hex: 0xFBE56D)
     static let beeGoldSoft = Color(hex: 0xFFF4CC)
 
+    static let foxOrange = Color(hex: 0xFF9600)
+    static let foxOrangeLip = Color(hex: 0xE08600)
+    static let foxOrangeSoft = Color(hex: 0xFFE8C2)
+
     static let beetlePurple = Color(hex: 0xCE82FF)
     static let beetlePurpleLip = Color(hex: 0xA568CC)
     static let beetlePurpleEyebrow = Color(hex: 0xEDD1FF)
@@ -78,6 +82,7 @@ enum DuoButtonKind {
     case secondary
     case danger
     case gold
+    case fox
     case outline
 
     var fill: Color {
@@ -86,6 +91,7 @@ enum DuoButtonKind {
         case .secondary: return DuoTheme.macawBlue
         case .danger: return DuoTheme.cardinalRed
         case .gold: return DuoTheme.beeGold
+        case .fox: return DuoTheme.foxOrange
         case .outline: return DuoTheme.snow
         }
     }
@@ -96,6 +102,7 @@ enum DuoButtonKind {
         case .secondary: return DuoTheme.macawBlueLip
         case .danger: return DuoTheme.cardinalRedLip
         case .gold: return DuoTheme.beeGoldLip
+        case .fox: return DuoTheme.foxOrangeLip
         case .outline: return DuoTheme.swan
         }
     }

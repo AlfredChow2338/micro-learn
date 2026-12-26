@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -13,15 +14,23 @@ from app.generators.factory import get_generator
 from app.schemas import (
     AnswerRequest,
     AnswerResponse,
+    CardType,
     ConceptCard,
     CreateSessionRequest,
     ExerciseCard,
     FillBlankCard,
     MCQCard,
+    MissedCardItem,
     MissedItem,
     SessionCompleteResponse,
     SessionOut,
+    TopicBreakdownItem,
+    WeaknessesResponse,
+    WeaknessItem,
+    WeaknessSessionRequest,
+    WeakTopicSummary,
 )
+from app.titles import sanitize_generated_title, sanitize_topic
 
 ALLOWED_EXTENSIONS = {".pdf": "pdf", ".txt": "txt", ".png": "png"}
 CONTENT_TYPES = {
@@ -32,16 +41,28 @@ CONTENT_TYPES = {
 
 
 def public_card(payload: dict[str, Any]) -> ExerciseCard:
+    topic = sanitize_topic(str(payload.get("topic") or "General"))
     card_type = payload["type"]
     if card_type == "mcq":
-        return MCQCard(id=payload["id"], prompt=payload["prompt"], options=payload["options"])
+        return MCQCard(
+            id=payload["id"],
+            prompt=payload["prompt"],
+            options=payload["options"],
+            topic=topic,
+        )
     if card_type == "fill_blank":
-        return FillBlankCard(id=payload["id"], prompt=payload["prompt"], chips=payload["chips"])
+        return FillBlankCard(
+            id=payload["id"],
+            prompt=payload["prompt"],
+            chips=payload["chips"],
+            topic=topic,
+        )
     return ConceptCard(
         id=payload["id"],
         title=payload["title"],
         explanation=payload["explanation"],
         rule_of_thumb=payload["rule_of_thumb"],
+        topic=topic,
     )
 
 
@@ -74,8 +95,9 @@ def process_deck(db: Database, settings: Settings, deck_id: str, pasted_text: st
         payloads = [card.model_dump() for card in generated.cards]
         if len(payloads) < 1:
             raise ExtractionError("No exercises could be generated")
+        title = sanitize_generated_title(generated.title, text, str(deck["title"]))
         db.insert_cards(deck_id, payloads)
-        db.mark_deck_ready(deck_id, text)
+        db.mark_deck_ready(deck_id, text, title=title)
     except Exception as exc:
         db.mark_deck_failed(deck_id, str(exc))
 
@@ -125,8 +147,106 @@ def create_session(db: Database, settings: Settings, body: CreateSessionRequest)
     )
 
 
+def create_weakness_session(db: Database, body: WeaknessSessionRequest) -> SessionOut:
+    deck_id = body.deck_id
+    topic = sanitize_topic(body.topic) if body.topic and body.topic.strip() else None
+    if deck_id:
+        deck = db.get_deck(deck_id)
+        if deck is None:
+            raise HTTPException(status_code=404, detail="Deck not found")
+        deck_title = str(deck["title"])
+    else:
+        deck_title = "Weakness review"
+
+    weaknesses = db.list_unresolved_weaknesses(deck_id=deck_id, topic=topic)
+    if not weaknesses:
+        raise HTTPException(status_code=400, detail="No unresolved weaknesses to revise")
+
+    selected_meta = weaknesses[: body.max_cards]
+    selected: list[dict[str, Any]] = []
+    for item in selected_meta:
+        card = db.get_card(str(item["card_id"]))
+        if card is not None:
+            selected.append(card)
+    if not selected:
+        raise HTTPException(status_code=400, detail="No unresolved weaknesses to revise")
+
+    if deck_id is None and len({card["deck_id"] for card in selected}) == 1:
+        only_deck = db.get_deck(str(selected[0]["deck_id"]))
+        if only_deck is not None:
+            deck_title = str(only_deck["title"])
+            deck_id = str(only_deck["id"])
+    if topic:
+        deck_title = f"{deck_title}: {topic}" if deck_id else topic
+
+    session = db.create_session(
+        deck_id=deck_id,
+        deck_title=deck_title,
+        card_ids=[card["id"] for card in selected],
+    )
+    return SessionOut(
+        session_id=session["id"],
+        deck_title=session["deck_title"],
+        cards=[public_card(card["payload"]) for card in selected],
+    )
+
+
 def _normalize(text: str) -> str:
     return " ".join(text.strip().lower().split())
+
+
+def _as_card_type(value: str) -> CardType:
+    if value == "fill_blank":
+        return "fill_blank"
+    if value == "concept_card":
+        return "concept_card"
+    return "mcq"
+
+
+def _card_prompt(payload: dict[str, Any]) -> str:
+    return str(payload.get("prompt") or payload.get("title") or "")
+
+
+def _card_correct_answer(payload: dict[str, Any]) -> str:
+    card_type = payload.get("type")
+    if card_type == "mcq":
+        options = payload.get("options") or []
+        index = int(payload.get("correct_index") or 0)
+        if isinstance(options, list) and 0 <= index < len(options):
+            return str(options[index])
+        return ""
+    if card_type == "fill_blank":
+        return str(payload.get("correct_answer") or "")
+    return "got_it"
+
+
+def format_user_answer(payload: dict[str, Any], answer: dict[str, Any] | None) -> str:
+    if not answer:
+        return ""
+    raw = answer.get("answer_json")
+    parsed: dict[str, Any]
+    if isinstance(raw, str):
+        loaded = json.loads(raw)
+        parsed = loaded if isinstance(loaded, dict) else {}
+    elif isinstance(raw, dict):
+        parsed = raw
+    else:
+        parsed = answer
+    card_type = payload.get("type")
+    if card_type == "mcq":
+        index = parsed.get("selected_option_index")
+        options = payload.get("options") or []
+        if isinstance(index, int) and isinstance(options, list) and 0 <= index < len(options):
+            return str(options[index])
+        return ""
+    if card_type == "fill_blank":
+        return str(parsed.get("filled_text") or "")
+    rating = parsed.get("self_rating")
+    if rating == "review_again":
+        return "Review Again"
+    if rating == "got_it":
+        return "Got It"
+    return str(rating or "")
 
 
 def grade_answer(db: Database, session_id: str, body: AnswerRequest) -> AnswerResponse:
@@ -167,6 +287,7 @@ def grade_answer(db: Database, session_id: str, body: AnswerRequest) -> AnswerRe
     else:
         raise HTTPException(status_code=400, detail="Unknown card type")
 
+    your_answer = format_user_answer(payload, body.model_dump())
     db.record_answer(
         session_id=session_id,
         card_id=body.card_id,
@@ -174,6 +295,8 @@ def grade_answer(db: Database, session_id: str, body: AnswerRequest) -> AnswerRe
         answer=body.model_dump(),
         explanation=explanation,
         correct_answer=correct_answer,
+        deck_id=str(card["deck_id"]),
+        your_answer=your_answer,
     )
     return AnswerResponse(
         is_correct=is_correct,
@@ -197,19 +320,49 @@ def complete_session(db: Database, session_id: str) -> SessionCompleteResponse:
         db.complete_session(session_id, elapsed)
 
     missed_items: list[MissedItem] = []
+    missed_cards: list[MissedCardItem] = []
+    topic_stats: dict[str, dict[str, int]] = {}
     correct_count = 0
     for card_id in session["card_ids"]:
         card = db.get_card(card_id)
         payload = card["payload"] if card else {}
-        prompt = payload.get("prompt") or payload.get("title") or ""
-        explanation = payload.get("explanation") or ""
+        prompt = _card_prompt(payload)
+        explanation = str(payload.get("explanation") or "")
+        topic = sanitize_topic(str((card or {}).get("topic") or payload.get("topic") or "General"))
+        stats = topic_stats.setdefault(topic, {"correct": 0, "total": 0})
+        stats["total"] += 1
         answer = answers.get(card_id)
         if answer and answer["is_correct"]:
             correct_count += 1
-        else:
-            missed_items.append(
-                MissedItem(card_id=card_id, prompt=prompt, explanation=explanation)
+            stats["correct"] += 1
+            continue
+        missed_items.append(MissedItem(card_id=card_id, prompt=prompt, explanation=explanation))
+        card_type = _as_card_type(str(payload.get("type") or "mcq"))
+        rule = payload.get("rule_of_thumb")
+        missed_cards.append(
+            MissedCardItem(
+                card_id=card_id,
+                card_type=card_type,
+                prompt=prompt,
+                your_answer=format_user_answer(payload, answer),
+                correct_answer=str(answer["correct_answer"]) if answer else _card_correct_answer(payload),
+                explanation=explanation,
+                rule_of_thumb=str(rule) if rule else None,
+                topic=topic,
             )
+        )
+
+    topic_breakdown = [
+        TopicBreakdownItem(
+            topic=topic,
+            correct=values["correct"],
+            total=values["total"],
+            accuracy_pct=int(round((values["correct"] / values["total"]) * 100)) if values["total"] else 0,
+            is_weak=values["correct"] < values["total"],
+        )
+        for topic, values in topic_stats.items()
+    ]
+    topic_breakdown.sort(key=lambda item: (item.accuracy_pct, -item.total, item.topic))
 
     return SessionCompleteResponse(
         session_id=session_id,
@@ -217,4 +370,52 @@ def complete_session(db: Database, session_id: str) -> SessionCompleteResponse:
         correct_count=correct_count,
         elapsed_seconds=round(float(elapsed), 2),
         missed_items=missed_items,
+        missed_cards=missed_cards,
+        topic_breakdown=topic_breakdown,
     )
+
+
+def list_weaknesses(db: Database, deck_id: str | None = None) -> WeaknessesResponse:
+    if deck_id:
+        deck = db.get_deck(deck_id)
+        if deck is None:
+            raise HTTPException(status_code=404, detail="Deck not found")
+    rows = db.list_unresolved_weaknesses(deck_id=deck_id)
+    items: list[WeaknessItem] = []
+    topic_stats: dict[str, dict[str, int]] = {}
+    for row in rows:
+        payload = row["payload"]
+        topic = sanitize_topic(str(row.get("topic") or payload.get("topic") or "General"))
+        card_type = _as_card_type(str(row.get("card_type") or payload.get("type") or "mcq"))
+        rule = payload.get("rule_of_thumb")
+        last_missed = datetime.fromisoformat(str(row["last_missed_at"]))
+        items.append(
+            WeaknessItem(
+                card_id=str(row["card_id"]),
+                deck_id=str(row["deck_id"]),
+                deck_title=str(row["deck_title"]),
+                card_type=card_type,
+                prompt=_card_prompt(payload),
+                your_last_answer=str(row.get("your_last_answer") or ""),
+                correct_answer=_card_correct_answer(payload),
+                explanation=str(payload.get("explanation") or ""),
+                rule_of_thumb=str(rule) if rule else None,
+                miss_count=int(row["miss_count"]),
+                last_missed_at=last_missed,
+                topic=topic,
+            )
+        )
+        stats = topic_stats.setdefault(topic, {"weak_card_count": 0, "total_misses": 0})
+        stats["weak_card_count"] += 1
+        stats["total_misses"] += int(row["miss_count"])
+
+    weak_topics = [
+        WeakTopicSummary(
+            topic=topic,
+            weak_card_count=values["weak_card_count"],
+            total_misses=values["total_misses"],
+        )
+        for topic, values in topic_stats.items()
+    ]
+    weak_topics.sort(key=lambda item: (-item.total_misses, -item.weak_card_count, item.topic))
+    return WeaknessesResponse(weaknesses=items, total_count=len(items), weak_topics=weak_topics)

@@ -17,9 +17,19 @@ struct SessionView: View {
         VStack(spacing: 0) {
             header
             if let card = currentCard {
-                cardBody(card)
-                    .id(card.id)
-                    .transition(cardTransition)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(card.topic)
+                        .duoFont(12, weight: .heavy)
+                        .tracking(0.7)
+                        .textCase(.uppercase)
+                        .foregroundStyle(DuoTheme.macawBlue)
+                        .padding(.horizontal, DuoTheme.margin)
+                        .padding(.bottom, 2)
+                        .accessibilityLabel("Topic \(card.topic)")
+                    cardBody(card)
+                }
+                .id(card.id)
+                .transition(cardTransition)
             }
             if let errorMessage {
                 Text(errorMessage)

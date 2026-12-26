@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS cards (
     deck_id TEXT NOT NULL,
     card_type TEXT NOT NULL,
     payload_json TEXT NOT NULL,
+    topic TEXT NOT NULL DEFAULT 'General',
     priority INTEGER NOT NULL DEFAULT 50,
     due INTEGER NOT NULL DEFAULT 1,
     times_seen INTEGER NOT NULL DEFAULT 0,
@@ -62,6 +63,18 @@ CREATE TABLE IF NOT EXISTS session_answers (
     UNIQUE (session_id, card_id),
     FOREIGN KEY (session_id) REFERENCES sessions(id),
     FOREIGN KEY (card_id) REFERENCES cards(id)
+);
+
+CREATE TABLE IF NOT EXISTS weaknesses (
+    card_id TEXT PRIMARY KEY,
+    deck_id TEXT NOT NULL,
+    miss_count INTEGER NOT NULL DEFAULT 0,
+    last_wrong_answer TEXT,
+    last_missed_at TEXT,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    resolved_at TEXT,
+    FOREIGN KEY (card_id) REFERENCES cards(id),
+    FOREIGN KEY (deck_id) REFERENCES decks(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
@@ -107,7 +120,45 @@ class Database:
     def init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            self._migrate(conn)
+            conn.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS idx_cards_topic ON cards(topic);
+                CREATE INDEX IF NOT EXISTS idx_weaknesses_open ON weaknesses(resolved, miss_count, last_missed_at);
+                CREATE INDEX IF NOT EXISTS idx_weaknesses_deck ON weaknesses(deck_id, resolved);
+                """
+            )
             conn.commit()
+
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        card_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(cards)")}
+        if "topic" not in card_columns:
+            conn.execute("ALTER TABLE cards ADD COLUMN topic TEXT NOT NULL DEFAULT 'General'")
+        conn.execute(
+            """
+            UPDATE cards
+            SET topic = 'General'
+            WHERE topic IS NULL OR TRIM(topic) = ''
+            """
+        )
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS weaknesses (
+                card_id TEXT PRIMARY KEY,
+                deck_id TEXT NOT NULL,
+                miss_count INTEGER NOT NULL DEFAULT 0,
+                last_wrong_answer TEXT,
+                last_missed_at TEXT,
+                resolved INTEGER NOT NULL DEFAULT 0,
+                resolved_at TEXT,
+                FOREIGN KEY (card_id) REFERENCES cards(id),
+                FOREIGN KEY (deck_id) REFERENCES decks(id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cards_topic ON cards(topic);
+            CREATE INDEX IF NOT EXISTS idx_weaknesses_open ON weaknesses(resolved, miss_count, last_missed_at);
+            CREATE INDEX IF NOT EXISTS idx_weaknesses_deck ON weaknesses(deck_id, resolved);
+            """
+        )
 
     @contextmanager
     def cursor(self) -> Iterator[sqlite3.Cursor]:
@@ -176,16 +227,30 @@ class Database:
             "extracted_text": row["extracted_text"],
         }
 
-    def mark_deck_ready(self, deck_id: str, extracted_text: str) -> None:
+    def mark_deck_ready(self, deck_id: str, extracted_text: str, title: str | None = None) -> None:
         with self.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE decks
-                SET status = 'ready', extracted_text = ?, error_message = NULL
-                WHERE id = ?
-                """,
-                (extracted_text, deck_id),
-            )
+            if title:
+                cur.execute(
+                    """
+                    UPDATE decks
+                    SET status = 'ready', extracted_text = ?, error_message = NULL, title = ?
+                    WHERE id = ?
+                    """,
+                    (extracted_text, title, deck_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE decks
+                    SET status = 'ready', extracted_text = ?, error_message = NULL
+                    WHERE id = ?
+                    """,
+                    (extracted_text, deck_id),
+                )
+
+    def update_deck_title(self, deck_id: str, title: str) -> None:
+        with self.cursor() as cur:
+            cur.execute("UPDATE decks SET title = ? WHERE id = ?", (title, deck_id))
 
     def mark_deck_failed(self, deck_id: str, error_message: str) -> None:
         with self.cursor() as cur:
@@ -204,13 +269,15 @@ class Database:
                 card_id = payload.get("id") or new_id()
                 stored = dict(payload)
                 stored["id"] = card_id
+                topic = str(stored.get("topic") or "General").strip() or "General"
+                stored["topic"] = topic
                 cur.execute(
                     """
                     INSERT INTO cards (
-                        id, deck_id, card_type, payload_json, priority, due
-                    ) VALUES (?, ?, ?, ?, 50, 1)
+                        id, deck_id, card_type, payload_json, topic, priority, due
+                    ) VALUES (?, ?, ?, ?, ?, 50, 1)
                     """,
-                    (card_id, deck_id, stored["type"], json.dumps(stored)),
+                    (card_id, deck_id, stored["type"], json.dumps(stored), topic),
                 )
 
     def get_card(self, card_id: str) -> dict[str, Any] | None:
@@ -219,9 +286,7 @@ class Database:
             row = cur.fetchone()
         if row is None:
             return None
-        data = dict(row)
-        data["payload"] = json.loads(data["payload_json"])
-        return data
+        return self._card_out(dict(row))
 
     def list_ready_cards(self, deck_id: str | None = None) -> list[dict[str, Any]]:
         query = """
@@ -237,9 +302,15 @@ class Database:
         with self.cursor() as cur:
             cur.execute(query, params)
             rows = [dict(r) for r in cur.fetchall()]
-        for row in rows:
-            row["payload"] = json.loads(row["payload_json"])
-        return rows
+        return [self._card_out(row) for row in rows]
+
+    def _card_out(self, row: dict[str, Any]) -> dict[str, Any]:
+        payload = json.loads(row["payload_json"])
+        topic = str(row.get("topic") or payload.get("topic") or "General").strip() or "General"
+        payload["topic"] = topic
+        row["payload"] = payload
+        row["topic"] = topic
+        return row
 
     def create_session(
         self,
@@ -290,7 +361,10 @@ class Database:
         answer: dict[str, Any],
         explanation: str,
         correct_answer: str,
+        deck_id: str,
+        your_answer: str,
     ) -> None:
+        now = iso()
         with self.cursor() as cur:
             cur.execute(
                 """
@@ -307,7 +381,7 @@ class Database:
                     json.dumps(answer),
                     explanation,
                     correct_answer,
-                    iso(),
+                    now,
                 ),
             )
             if is_correct:
@@ -321,7 +395,15 @@ class Database:
                         last_seen_at = ?
                     WHERE id = ?
                     """,
-                    (iso(), card_id),
+                    (now, card_id),
+                )
+                cur.execute(
+                    """
+                    UPDATE weaknesses
+                    SET resolved = 1, resolved_at = ?
+                    WHERE card_id = ? AND resolved = 0
+                    """,
+                    (now, card_id),
                 )
             else:
                 cur.execute(
@@ -333,7 +415,23 @@ class Database:
                         last_seen_at = ?
                     WHERE id = ?
                     """,
-                    (iso(), card_id),
+                    (now, card_id),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO weaknesses (
+                        card_id, deck_id, miss_count, last_wrong_answer,
+                        last_missed_at, resolved, resolved_at
+                    ) VALUES (?, ?, 1, ?, ?, 0, NULL)
+                    ON CONFLICT(card_id) DO UPDATE SET
+                        miss_count = miss_count + 1,
+                        last_wrong_answer = excluded.last_wrong_answer,
+                        last_missed_at = excluded.last_missed_at,
+                        resolved = 0,
+                        resolved_at = NULL,
+                        deck_id = excluded.deck_id
+                    """,
+                    (card_id, deck_id, your_answer, now),
                 )
 
     def get_answer(self, session_id: str, card_id: str) -> dict[str, Any] | None:
@@ -385,3 +483,56 @@ class Database:
             if answer is None or not answer["is_correct"]:
                 missed.append(card)
         return missed
+
+    def list_unresolved_weaknesses(
+        self,
+        *,
+        deck_id: str | None = None,
+        topic: str | None = None,
+    ) -> list[dict[str, Any]]:
+        query = """
+            SELECT
+                w.card_id,
+                w.deck_id,
+                w.miss_count,
+                w.last_wrong_answer,
+                w.last_missed_at,
+                c.card_type,
+                c.payload_json,
+                c.topic,
+                d.title AS deck_title
+            FROM weaknesses w
+            JOIN cards c ON c.id = w.card_id
+            JOIN decks d ON d.id = w.deck_id
+            WHERE w.resolved = 0
+        """
+        params: list[Any] = []
+        if deck_id:
+            query += " AND w.deck_id = ?"
+            params.append(deck_id)
+        if topic:
+            query += " AND c.topic = ?"
+            params.append(topic)
+        query += " ORDER BY w.miss_count DESC, w.last_missed_at DESC"
+        with self.cursor() as cur:
+            cur.execute(query, tuple(params))
+            rows = [dict(r) for r in cur.fetchall()]
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            topic_value = str(row.get("topic") or payload.get("topic") or "General").strip() or "General"
+            payload["topic"] = topic_value
+            items.append(
+                {
+                    "card_id": row["card_id"],
+                    "deck_id": row["deck_id"],
+                    "deck_title": row["deck_title"],
+                    "card_type": row["card_type"],
+                    "payload": payload,
+                    "topic": topic_value,
+                    "your_last_answer": row["last_wrong_answer"] or "",
+                    "miss_count": int(row["miss_count"]),
+                    "last_missed_at": row["last_missed_at"],
+                }
+            )
+        return items

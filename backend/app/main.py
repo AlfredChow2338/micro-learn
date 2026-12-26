@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import Settings, get_settings
 from app.database import Database
-from app.routers import decks, health, materials, sessions
+from app.routers import decks, health, materials, sessions, weaknesses
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -34,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(decks.router)
     app.include_router(materials.router)
     app.include_router(sessions.router)
+    app.include_router(weaknesses.router)
     return app
 
 

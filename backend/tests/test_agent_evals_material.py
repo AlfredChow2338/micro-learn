@@ -46,11 +46,17 @@ def test_agent_evals_material_end_to_end_session(client: TestClient) -> None:
     assert deck["source_filename"] == "agent_evals_20kb.txt"
     assert deck["source_type"] == "txt"
     assert deck["card_count"] >= 5
+    assert deck["title"]
+    assert deck["title"] != "agent_evals_20kb.txt"
+    assert ".txt" not in deck["title"].lower()
+    assert ".pdf" not in deck["title"].lower()
+    assert ".png" not in deck["title"].lower()
 
     session_response = client.post("/v1/sessions", json={"deck_id": deck["id"], "card_count": 5})
     assert session_response.status_code == 200, session_response.text
     session = session_response.json()
-    assert session["deck_title"] == "Agent Evals, Step by Step"
+    assert session["deck_title"] == deck["title"]
+    assert ".txt" not in session["deck_title"].lower()
     assert len(session["cards"]) == 5
 
     seen_types = {card["type"] for card in session["cards"]}
@@ -74,3 +80,6 @@ def test_agent_evals_material_end_to_end_session(client: TestClient) -> None:
     assert summary["correct_count"] == 5
     assert summary["elapsed_seconds"] >= 0
     assert summary["missed_items"] == []
+    assert summary["missed_cards"] == []
+    assert summary["topic_breakdown"]
+    assert all(item["is_weak"] is False for item in summary["topic_breakdown"])

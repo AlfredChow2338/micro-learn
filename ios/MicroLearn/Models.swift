@@ -42,6 +42,28 @@ struct MCQCard: Codable, Identifiable, Hashable {
     let type: String
     let prompt: String
     let options: [String]
+    var topic: String = "General"
+
+    enum CodingKeys: String, CodingKey {
+        case id, type, prompt, options, topic
+    }
+
+    init(id: String, type: String, prompt: String, options: [String], topic: String = "General") {
+        self.id = id
+        self.type = type
+        self.prompt = prompt
+        self.options = options
+        self.topic = topic
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        type = try container.decode(String.self, forKey: .type)
+        prompt = try container.decode(String.self, forKey: .prompt)
+        options = try container.decode([String].self, forKey: .options)
+        topic = try container.decodeIfPresent(String.self, forKey: .topic) ?? "General"
+    }
 }
 
 struct FillBlankCard: Codable, Identifiable, Hashable {
@@ -49,6 +71,28 @@ struct FillBlankCard: Codable, Identifiable, Hashable {
     let type: String
     let prompt: String
     let chips: [String]
+    var topic: String = "General"
+
+    enum CodingKeys: String, CodingKey {
+        case id, type, prompt, chips, topic
+    }
+
+    init(id: String, type: String, prompt: String, chips: [String], topic: String = "General") {
+        self.id = id
+        self.type = type
+        self.prompt = prompt
+        self.chips = chips
+        self.topic = topic
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        type = try container.decode(String.self, forKey: .type)
+        prompt = try container.decode(String.self, forKey: .prompt)
+        chips = try container.decode([String].self, forKey: .chips)
+        topic = try container.decodeIfPresent(String.self, forKey: .topic) ?? "General"
+    }
 }
 
 struct ConceptCard: Codable, Identifiable, Hashable {
@@ -57,6 +101,37 @@ struct ConceptCard: Codable, Identifiable, Hashable {
     let title: String
     let explanation: String
     let ruleOfThumb: String
+    var topic: String = "General"
+
+    enum CodingKeys: String, CodingKey {
+        case id, type, title, explanation, ruleOfThumb, topic
+    }
+
+    init(
+        id: String,
+        type: String,
+        title: String,
+        explanation: String,
+        ruleOfThumb: String,
+        topic: String = "General"
+    ) {
+        self.id = id
+        self.type = type
+        self.title = title
+        self.explanation = explanation
+        self.ruleOfThumb = ruleOfThumb
+        self.topic = topic
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        type = try container.decode(String.self, forKey: .type)
+        title = try container.decode(String.self, forKey: .title)
+        explanation = try container.decode(String.self, forKey: .explanation)
+        ruleOfThumb = try container.decode(String.self, forKey: .ruleOfThumb)
+        topic = try container.decodeIfPresent(String.self, forKey: .topic) ?? "General"
+    }
 }
 
 enum ExerciseCard: Codable, Identifiable, Hashable {
@@ -69,6 +144,14 @@ enum ExerciseCard: Codable, Identifiable, Hashable {
         case .mcq(let card): return card.id
         case .fillBlank(let card): return card.id
         case .conceptCard(let card): return card.id
+        }
+    }
+
+    var topic: String {
+        switch self {
+        case .mcq(let card): return card.topic
+        case .fillBlank(let card): return card.topic
+        case .conceptCard(let card): return card.topic
         }
     }
 
@@ -140,12 +223,209 @@ struct MissedItem: Codable, Identifiable, Hashable {
     var id: String { cardId }
 }
 
+struct MissedCardItem: Codable, Identifiable, Hashable {
+    let cardId: String
+    let cardType: String
+    let prompt: String
+    let yourAnswer: String
+    let correctAnswer: String
+    let explanation: String
+    let ruleOfThumb: String?
+    var topic: String = "General"
+
+    var id: String { cardId }
+
+    enum CodingKeys: String, CodingKey {
+        case cardId, cardType, prompt, yourAnswer, correctAnswer, explanation, ruleOfThumb, topic
+    }
+
+    init(
+        cardId: String,
+        cardType: String,
+        prompt: String,
+        yourAnswer: String,
+        correctAnswer: String,
+        explanation: String,
+        ruleOfThumb: String? = nil,
+        topic: String = "General"
+    ) {
+        self.cardId = cardId
+        self.cardType = cardType
+        self.prompt = prompt
+        self.yourAnswer = yourAnswer
+        self.correctAnswer = correctAnswer
+        self.explanation = explanation
+        self.ruleOfThumb = ruleOfThumb
+        self.topic = topic
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cardId = try container.decode(String.self, forKey: .cardId)
+        cardType = try container.decode(String.self, forKey: .cardType)
+        prompt = try container.decode(String.self, forKey: .prompt)
+        yourAnswer = try container.decode(String.self, forKey: .yourAnswer)
+        correctAnswer = try container.decode(String.self, forKey: .correctAnswer)
+        explanation = try container.decode(String.self, forKey: .explanation)
+        ruleOfThumb = try container.decodeIfPresent(String.self, forKey: .ruleOfThumb)
+        topic = try container.decodeIfPresent(String.self, forKey: .topic) ?? "General"
+    }
+}
+
+struct TopicBreakdownItem: Codable, Identifiable, Hashable {
+    let topic: String
+    let correct: Int
+    let total: Int
+    let accuracyPct: Int
+    let isWeak: Bool
+
+    var id: String { topic }
+}
+
 struct SessionCompleteResponse: Codable, Hashable {
     let sessionId: String
     let totalCards: Int
     let correctCount: Int
     let elapsedSeconds: Double
     let missedItems: [MissedItem]
+    var missedCards: [MissedCardItem] = []
+    var topicBreakdown: [TopicBreakdownItem] = []
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId, totalCards, correctCount, elapsedSeconds, missedItems, missedCards, topicBreakdown
+    }
+
+    init(
+        sessionId: String,
+        totalCards: Int,
+        correctCount: Int,
+        elapsedSeconds: Double,
+        missedItems: [MissedItem],
+        missedCards: [MissedCardItem] = [],
+        topicBreakdown: [TopicBreakdownItem] = []
+    ) {
+        self.sessionId = sessionId
+        self.totalCards = totalCards
+        self.correctCount = correctCount
+        self.elapsedSeconds = elapsedSeconds
+        self.missedItems = missedItems
+        self.missedCards = missedCards
+        self.topicBreakdown = topicBreakdown
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decode(String.self, forKey: .sessionId)
+        totalCards = try container.decode(Int.self, forKey: .totalCards)
+        correctCount = try container.decode(Int.self, forKey: .correctCount)
+        elapsedSeconds = try container.decode(Double.self, forKey: .elapsedSeconds)
+        missedItems = try container.decode([MissedItem].self, forKey: .missedItems)
+        missedCards = try container.decodeIfPresent([MissedCardItem].self, forKey: .missedCards) ?? []
+        topicBreakdown = try container.decodeIfPresent([TopicBreakdownItem].self, forKey: .topicBreakdown) ?? []
+    }
+}
+
+struct WeaknessItem: Codable, Identifiable, Hashable {
+    let cardId: String
+    let deckId: String
+    let deckTitle: String
+    let cardType: String
+    let prompt: String
+    let yourLastAnswer: String
+    let correctAnswer: String
+    let explanation: String
+    let ruleOfThumb: String?
+    let missCount: Int
+    let lastMissedAt: String
+    var topic: String = "General"
+
+    var id: String { cardId }
+
+    enum CodingKeys: String, CodingKey {
+        case cardId, deckId, deckTitle, cardType, prompt, yourLastAnswer, correctAnswer
+        case explanation, ruleOfThumb, missCount, lastMissedAt, topic
+    }
+
+    init(
+        cardId: String,
+        deckId: String,
+        deckTitle: String,
+        cardType: String,
+        prompt: String,
+        yourLastAnswer: String,
+        correctAnswer: String,
+        explanation: String,
+        ruleOfThumb: String? = nil,
+        missCount: Int,
+        lastMissedAt: String,
+        topic: String = "General"
+    ) {
+        self.cardId = cardId
+        self.deckId = deckId
+        self.deckTitle = deckTitle
+        self.cardType = cardType
+        self.prompt = prompt
+        self.yourLastAnswer = yourLastAnswer
+        self.correctAnswer = correctAnswer
+        self.explanation = explanation
+        self.ruleOfThumb = ruleOfThumb
+        self.missCount = missCount
+        self.lastMissedAt = lastMissedAt
+        self.topic = topic
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cardId = try container.decode(String.self, forKey: .cardId)
+        deckId = try container.decode(String.self, forKey: .deckId)
+        deckTitle = try container.decode(String.self, forKey: .deckTitle)
+        cardType = try container.decode(String.self, forKey: .cardType)
+        prompt = try container.decode(String.self, forKey: .prompt)
+        yourLastAnswer = try container.decode(String.self, forKey: .yourLastAnswer)
+        correctAnswer = try container.decode(String.self, forKey: .correctAnswer)
+        explanation = try container.decode(String.self, forKey: .explanation)
+        ruleOfThumb = try container.decodeIfPresent(String.self, forKey: .ruleOfThumb)
+        missCount = try container.decode(Int.self, forKey: .missCount)
+        lastMissedAt = try container.decode(String.self, forKey: .lastMissedAt)
+        topic = try container.decodeIfPresent(String.self, forKey: .topic) ?? "General"
+    }
+}
+
+struct WeakTopicSummary: Codable, Identifiable, Hashable {
+    let topic: String
+    let weakCardCount: Int
+    let totalMisses: Int
+
+    var id: String { topic }
+}
+
+struct WeaknessesResponse: Codable, Hashable {
+    let weaknesses: [WeaknessItem]
+    let totalCount: Int
+    var weakTopics: [WeakTopicSummary] = []
+
+    enum CodingKeys: String, CodingKey {
+        case weaknesses, totalCount, weakTopics
+    }
+
+    init(weaknesses: [WeaknessItem], totalCount: Int, weakTopics: [WeakTopicSummary] = []) {
+        self.weaknesses = weaknesses
+        self.totalCount = totalCount
+        self.weakTopics = weakTopics
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        weaknesses = try container.decode([WeaknessItem].self, forKey: .weaknesses)
+        totalCount = try container.decode(Int.self, forKey: .totalCount)
+        weakTopics = try container.decodeIfPresent([WeakTopicSummary].self, forKey: .weakTopics) ?? []
+    }
+}
+
+struct WeaknessSessionRequest: Codable, Hashable {
+    var deckId: String? = nil
+    var maxCards: Int = 8
+    var topic: String? = nil
 }
 
 struct APIErrorBody: Codable {

@@ -73,10 +73,10 @@ xcodegen generate
 open MicroLearn.xcodeproj
 ```
 
-Run the `MicroLearn` scheme on an iOS 17+ simulator. Debug builds talk to `http://127.0.0.1:8000` by default.
+Run the `MicroLearn` scheme on an iOS 17+ simulator. Debug and Release builds talk to `https://micro-learn-l9pa.onrender.com` by default. Override the URL from the Home settings gear when you want a local API.
 
 ## Deploy for Free (Render / Cloudflare Tunnel) & TestFlight
 
 1. **Deploy the API.** On [Render](https://render.com), create a free Web Service from this repo (`render.yaml` uses `backend/Dockerfile`, health check `/health`). Set `LLM_API_KEY` in the Render dashboard; do not commit it. For a local HTTPS URL instead, run `cloudflared tunnel --url http://127.0.0.1:8000`.
-2. **Point Release at the API.** Release builds use `https://micro-learn-l9pa.onrender.com` from `ios/project.yml` / `Info.plist`. Debug stays on `http://127.0.0.1:8000`. TestFlight builds can also override the URL in-app with the Home settings gear.
+2. **Point the app at the API.** Debug and Release builds use `https://micro-learn-l9pa.onrender.com` from `ios/project.yml` / `Info.plist`. TestFlight builds can also override the URL in-app with the Home settings gear.
 3. **Upload to TestFlight.** In Xcode, add the 1024×1024 icon to `AppIcon`, archive the Release scheme, and upload an Internal Testing build. `ITSAppUsesNonExemptEncryption` is already `false`.
