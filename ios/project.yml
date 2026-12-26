@@ -34,7 +34,7 @@ targets:
         Debug:
           API_BASE_URL: "http://127.0.0.1:8000"
         Release:
-          API_BASE_URL: "https://your-service.onrender.com"
+          API_BASE_URL: "https://micro-learn-l9pa.onrender.com"
     info:
       path: MicroLearn/Info.plist
       properties:

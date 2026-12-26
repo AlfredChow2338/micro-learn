@@ -51,7 +51,7 @@ struct HomeView: View {
                 }
             }
             .alert("API base URL", isPresented: $model.showAPIOverride) {
-                TextField("https://your-service.onrender.com", text: $model.apiBaseURLDraft)
+                TextField("https://micro-learn-l9pa.onrender.com", text: $model.apiBaseURLDraft)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Button("Save") {

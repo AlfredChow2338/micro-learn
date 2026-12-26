@@ -23,7 +23,7 @@ enum APIClientError: LocalizedError {
 enum APIConfig {
     static let overrideKey = "API_BASE_URL"
     static let debugDefault = "http://127.0.0.1:8000"
-    static let releasePlaceholder = "https://your-service.onrender.com"
+    static let releasePlaceholder = "https://micro-learn-l9pa.onrender.com"
 
     static func resolvedBaseURL() -> URL {
         if let override = UserDefaults.standard.string(forKey: overrideKey),
