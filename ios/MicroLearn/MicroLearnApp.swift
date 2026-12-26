@@ -8,6 +8,8 @@ struct MicroLearnApp: App {
         WindowGroup {
             HomeView()
                 .environment(model)
+                .preferredColorScheme(.light)
+                .tint(DuoTheme.featherGreen)
         }
     }
 }
