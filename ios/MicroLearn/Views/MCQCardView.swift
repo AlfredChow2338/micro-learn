@@ -19,6 +19,7 @@ struct MCQCardView: View {
                     .duoFont(26, weight: .heavy)
                     .foregroundStyle(DuoTheme.eel)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("session.mcq.prompt")
 
                 VStack(spacing: 12) {
                     ForEach(Array(card.options.enumerated()), id: \.offset) { index, option in

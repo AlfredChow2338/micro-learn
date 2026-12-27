@@ -29,6 +29,7 @@ struct AuthView: View {
                     .duoFont(34, weight: .heavy)
                     .foregroundStyle(DuoTheme.eel)
                     .multilineTextAlignment(.center)
+                    .accessibilityIdentifier(mode == .saveProgress ? "auth.saveProgressTitle" : "auth.title")
                 Text(subtitle)
                     .duoFont(17, weight: .medium)
                     .foregroundStyle(DuoTheme.wolf)
@@ -61,6 +62,7 @@ struct AuthView: View {
                 .buttonStyle(DuoAppleButtonStyle())
                 .disabled(auth.isBusy)
                 .accessibilityLabel("Continue with Apple")
+                .accessibilityIdentifier("auth.apple")
 
                 Button {
                     Task { await auth.signInWithGoogle() }
@@ -73,6 +75,7 @@ struct AuthView: View {
                 .buttonStyle(DuoGoogleButtonStyle())
                 .disabled(auth.isBusy)
                 .accessibilityLabel("Continue with Google")
+                .accessibilityIdentifier("auth.google")
 
                 if mode == .gate {
                     Button("Continue as guest") {
@@ -83,6 +86,7 @@ struct AuthView: View {
                     .padding(.top, 6)
                     .disabled(auth.isBusy)
                     .accessibilityLabel("Continue as guest")
+                    .accessibilityIdentifier("auth.guest")
                 } else {
                     Button("Not now") {
                         auth.dismissSaveProgress()
@@ -93,6 +97,7 @@ struct AuthView: View {
                     .padding(.top, 6)
                     .disabled(auth.isBusy)
                     .accessibilityLabel("Not now")
+                    .accessibilityIdentifier("auth.notNow")
                 }
             }
             .padding(.horizontal, DuoTheme.margin)

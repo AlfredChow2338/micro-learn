@@ -89,6 +89,7 @@ struct UploadSheetView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Choose PNG from Photos")
+                    .accessibilityIdentifier("upload.png")
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -102,6 +103,7 @@ struct UploadSheetView: View {
                             .scrollContentBackground(.hidden)
                             .frame(minHeight: 140)
                             .padding(10)
+                            .accessibilityIdentifier("upload.pasteEditor")
                         if pasteText.isEmpty {
                             Text("Paste lecture notes, a summary, or a definition list")
                                 .duoFont(17, weight: .medium)
@@ -189,6 +191,7 @@ struct UploadSheetView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Choose \(title)")
+        .accessibilityIdentifier("upload.\(title.lowercased())")
     }
 
     private func pickerTileLabel(title: String, systemName: String, fill: Color, lip: Color) -> some View {

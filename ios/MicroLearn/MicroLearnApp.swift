@@ -6,6 +6,7 @@ struct MicroLearnApp: App {
     @State private var model: AppModel
 
     init() {
+        UITestSupport.prepareIfNeeded()
         let api = APIClient()
         let manager = AuthManager(api: api)
         _auth = StateObject(wrappedValue: manager)

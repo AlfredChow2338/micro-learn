@@ -17,6 +17,7 @@ struct SessionSummaryView: View {
                     Text("Lesson complete!")
                         .duoFont(26, weight: .heavy)
                         .foregroundStyle(DuoTheme.beeGold)
+                        .accessibilityIdentifier("summary.title")
 
                     if model.shouldCelebrateStreak || model.shouldCelebrateDailyGoal {
                         celebrationBanner

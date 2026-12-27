@@ -75,3 +75,5 @@ mypy app evals tests
 pytest
 python -m evals.run_evals
 ```
+
+End-to-end journeys are in `tests/e2e/`. Real Postgres coverage is skipped unless `TEST_POSTGRES_URL` or `DATABASE_URL` points at a live Postgres instance. CI sets `TEST_POSTGRES_URL` from a Postgres 16 service container.

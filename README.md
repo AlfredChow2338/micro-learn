@@ -58,6 +58,17 @@ The full local loop (ruff, strict mypy, pytest, offline evals) is:
 make verify
 ```
 
+Backend E2E journeys live under `backend/tests/e2e/`. They cover health/cold start, guest and Apple/Google account linking, `.pdf` / `.txt` / `.png` uploads, the 60-second quiz loop, weakness scheduling, error states, and a mocked LLM generator.
+
+Real Postgres E2E tests run when `TEST_POSTGRES_URL` or `DATABASE_URL` is set. CI starts a Postgres 16 service and exports `TEST_POSTGRES_URL`. Locally:
+
+```bash
+export TEST_POSTGRES_URL='postgresql://postgres:postgres@127.0.0.1:5432/microlearn_e2e'
+./scripts/verify.sh
+```
+
+Those tests create a fresh database, check schema initialization and idempotent restart, then verify guest-to-Apple and guest-to-Google linking for new and existing accounts.
+
 Live evals, when a key is available:
 
 ```bash
@@ -76,6 +87,26 @@ open MicroLearn.xcodeproj
 ```
 
 Run the `MicroLearn` scheme on an iOS 17+ simulator. Debug and Release builds talk to `https://micro-learn-l9pa.onrender.com` by default. Override the URL from the Home settings gear when you want a local API.
+
+XCUITest E2E coverage lives in `ios/MicroLearnUITests`. The suite launches with `-UITesting` and a `-UITestScenario` value so the app stubs API responses and does not call the live backend or an LLM. Run it on macOS with Xcode 15+:
+
+```bash
+./scripts/ios-ui-tests.sh
+# or
+make ios-ui-tests
+```
+
+Equivalent manual command after `xcodegen generate`:
+
+```bash
+cd ios
+xcodebuild test \
+  -project MicroLearn.xcodeproj \
+  -scheme MicroLearn \
+  -destination 'platform=iOS Simulator,name=iPhone 16' \
+  -only-testing:MicroLearnUITests \
+  CODE_SIGNING_ALLOWED=NO
+```
 
 The app opens on Home with a local 6-card Starter Deck, so a first session can start immediately. Home shows a habit header with streak, daily goal, and due cards from `GET /v1/stats`. After a round, **Next 60s round** starts another session so momentum never dead-ends. After the second completed session (or the first real-deck session), guests can opt into a local daily reminder. A guest session is created in the background. After the first completed round, guests can save progress with Apple or Google. Session tokens and the last signed-in user are stored in the Keychain. Sign in with Apple needs the `com.apple.developer.applesignin` entitlement from `ios/MicroLearn/MicroLearn.entitlements`. Google uses `ASWebAuthenticationSession` and the `microlearn://` URL scheme. Account deletion is in the Home settings sheet.
 

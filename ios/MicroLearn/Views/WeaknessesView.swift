@@ -35,6 +35,7 @@ struct WeaknessesView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 16)
                 .accessibilityLabel("Revise all weaknesses")
+                .accessibilityIdentifier("weaknesses.reviseAll")
             }
         }
         .background(DuoTheme.snow.ignoresSafeArea())
@@ -59,6 +60,7 @@ struct WeaknessesView: View {
             Text("Weaknesses")
                 .duoFont(20, weight: .heavy)
                 .foregroundStyle(DuoTheme.eel)
+                .accessibilityIdentifier("weaknesses.title")
             Spacer()
             Color.clear.frame(width: 44, height: 44)
         }
@@ -79,6 +81,7 @@ struct WeaknessesView: View {
                 Text("No weaknesses left!")
                     .duoFont(22, weight: .heavy)
                     .foregroundStyle(DuoTheme.eel)
+                    .accessibilityIdentifier("weaknesses.empty")
                 Text("Nice work. Missed cards will show up here until you master them.")
                     .duoFont(16, weight: .medium)
                     .foregroundStyle(DuoTheme.wolf)
