@@ -196,26 +196,42 @@ struct SessionView: View {
     private func submit(_ answer: AnswerRequest) async {
         isSubmitting = true
         defer { isSubmitting = false }
+        if StarterDeck.isLocalSession(session.sessionId) {
+            let result = StarterDeck.grade(cardId: answer.cardId, answer: answer)
+            if let card = StarterDeck.cards.first(where: { $0.id == answer.cardId }) {
+                model.recordLocalAnswer(card: card, request: answer, result: result)
+            }
+            applyFeedback(result)
+            return
+        }
         do {
             let result = try await model.api.submitAnswer(sessionId: session.sessionId, answer: answer)
-            if result.isCorrect {
-                combo += 1
-                Haptics.success()
-            } else {
-                combo = 0
-                Haptics.error()
-            }
-            feedback = result
-            errorMessage = nil
+            applyFeedback(result)
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func applyFeedback(_ result: AnswerResponse) {
+        if result.isCorrect {
+            combo += 1
+            Haptics.success()
+        } else {
+            combo = 0
+            Haptics.error()
+        }
+        feedback = result
+        errorMessage = nil
     }
 
     private func advance() async {
         feedback = nil
         if index + 1 < session.cards.count {
             index += 1
+            return
+        }
+        if StarterDeck.isLocalSession(session.sessionId) {
+            model.completeLocalSession()
             return
         }
         do {
@@ -245,4 +261,9 @@ struct SessionView: View {
         )
     )
     .environment(AppModel())
+}
+
+#Preview("Starter session") {
+    SessionView(session: StarterDeck.makeSession())
+        .environment(AppModel())
 }

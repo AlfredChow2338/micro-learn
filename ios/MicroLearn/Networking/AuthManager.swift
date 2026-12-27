@@ -9,17 +9,43 @@ enum AuthState: Equatable {
     case authenticated(UserProfile)
 }
 
+enum AuthConnectionStatus: Equatable {
+    case wakingUp
+    case offline
+
+    var message: String {
+        switch self {
+        case .wakingUp:
+            return "Waking up the study server…"
+        case .offline:
+            return "You're offline. Saved progress stays on this device."
+        }
+    }
+}
+
 @MainActor
 final class AuthManager: NSObject, ObservableObject {
     @Published private(set) var state: AuthState = .loading
     @Published var errorMessage: String?
     @Published var isBusy = false
+    @Published private(set) var connectionStatus: AuthConnectionStatus?
+    @Published var showSaveProgress = false
 
     let api: APIClient
 
     private var appleCoordinator: AppleSignInCoordinator?
     private var googleSession: ASWebAuthenticationSession?
     private let presentationProvider = AuthPresentationProvider()
+    private var guestBootstrapTask: Task<Void, Never>?
+    private var restoreValidationTask: Task<Void, Never>?
+
+    private static let signedOutKey = "auth.explicitlySignedOut"
+    private static let pendingGuest = UserProfile(
+        id: "pending-guest",
+        provider: .guest,
+        email: nil,
+        displayName: "Guest"
+    )
 
     init(api: APIClient = APIClient()) {
         self.api = api
@@ -38,20 +64,62 @@ final class AuthManager: NSObject, ObservableObject {
         return nil
     }
 
+    var isGuest: Bool {
+        currentUser?.provider == .guest
+    }
+
+    var hasAccessToken: Bool {
+        KeychainStore.readAccessToken() != nil
+    }
+
+    var showsHome: Bool {
+        switch state {
+        case .authenticated:
+            return true
+        case .loading:
+            return KeychainStore.readAccessToken() != nil || !Self.didExplicitlySignOut
+        case .unauthenticated:
+            return false
+        }
+    }
+
     func restoreSession() async {
-        state = .loading
         errorMessage = nil
-        guard KeychainStore.readAccessToken() != nil else {
+        restoreValidationTask?.cancel()
+
+        if let token = KeychainStore.readAccessToken(), !token.isEmpty {
+            if let cached = KeychainStore.readCachedUser() {
+                state = .authenticated(cached)
+            } else {
+                state = .loading
+            }
+            await validateRestoredSession()
+            return
+        }
+
+        if Self.didExplicitlySignOut {
             state = .unauthenticated
             return
         }
-        do {
-            let user = try await api.fetchMe()
-            state = .authenticated(user)
-        } catch {
-            KeychainStore.deleteAccessToken()
-            state = .unauthenticated
+
+        state = .authenticated(Self.pendingGuest)
+        await establishGuestSession()
+    }
+
+    func establishGuestSession() async {
+        if hasAccessToken, currentUser?.id != Self.pendingGuest.id {
+            return
         }
+        if let guestBootstrapTask {
+            await guestBootstrapTask.value
+            return
+        }
+        let task = Task { @MainActor in
+            await self.runGuestBootstrap()
+        }
+        guestBootstrapTask = task
+        await task.value
+        guestBootstrapTask = nil
     }
 
     func signInWithApple() async {
@@ -66,16 +134,19 @@ final class AuthManager: NSObject, ObservableObject {
             let response = try await self.api.signInWithApple(
                 identityToken: identityToken,
                 fullName: fullName,
-                email: credential.email
+                email: credential.email,
+                guestToken: self.guestLinkingToken
             )
             try self.persist(response)
+            self.showSaveProgress = false
         }
     }
 
     func signInWithGoogle() async {
         await runAuth {
-            try await self.api.ensureGoogleOAuthConfigured()
-            let callback = try await self.performGoogleSignIn()
+            let guestToken = self.guestLinkingToken
+            try await self.api.ensureGoogleOAuthConfigured(guestToken: guestToken)
+            let callback = try await self.performGoogleSignIn(guestToken: guestToken)
             if let error = Self.queryValue("error", in: callback), !error.isEmpty {
                 throw APIClientError.badStatus(400, error)
             }
@@ -84,7 +155,11 @@ final class AuthManager: NSObject, ObservableObject {
             }
             KeychainStore.saveAccessToken(token)
             let user = try await self.api.fetchMe()
+            KeychainStore.saveCachedUser(user)
+            Self.clearSignedOutFlag()
+            self.connectionStatus = nil
             self.state = .authenticated(user)
+            self.showSaveProgress = false
         }
     }
 
@@ -96,8 +171,13 @@ final class AuthManager: NSObject, ObservableObject {
     }
 
     func signOut() {
+        guestBootstrapTask?.cancel()
+        restoreValidationTask?.cancel()
         KeychainStore.deleteAccessToken()
         errorMessage = nil
+        connectionStatus = nil
+        showSaveProgress = false
+        Self.markSignedOut()
         state = .unauthenticated
     }
 
@@ -108,6 +188,9 @@ final class AuthManager: NSObject, ObservableObject {
             try await api.deleteAccount()
             KeychainStore.deleteAccessToken()
             errorMessage = nil
+            connectionStatus = nil
+            showSaveProgress = false
+            Self.markSignedOut()
             state = .unauthenticated
         } catch {
             errorMessage = error.localizedDescription
@@ -115,16 +198,126 @@ final class AuthManager: NSObject, ObservableObject {
     }
 
     func handleUnauthorized() {
+        if isGuest || currentUser?.id == Self.pendingGuest.id {
+            KeychainStore.deleteAccessToken()
+            state = .authenticated(Self.pendingGuest)
+            Task { await establishGuestSession() }
+            return
+        }
         KeychainStore.deleteAccessToken()
+        connectionStatus = nil
         if case .authenticated = state {
+            Self.markSignedOut()
             state = .unauthenticated
         } else if case .loading = state {
+            Self.markSignedOut()
             state = .unauthenticated
+        }
+    }
+
+    func presentSaveProgress() {
+        guard isGuest else { return }
+        errorMessage = nil
+        showSaveProgress = true
+    }
+
+    func dismissSaveProgress() {
+        showSaveProgress = false
+        errorMessage = nil
+    }
+
+    private var guestLinkingToken: String? {
+        guard isGuest else { return nil }
+        return KeychainStore.readAccessToken()
+    }
+
+    private func validateRestoredSession() async {
+        do {
+            let user = try await api.fetchMe()
+            KeychainStore.saveCachedUser(user)
+            connectionStatus = nil
+            state = .authenticated(user)
+        } catch let error as APIClientError {
+            switch error {
+            case .unauthorized:
+                let cachedGuest = KeychainStore.readCachedUser()?.provider == .guest
+                    || currentUser?.provider == .guest
+                    || currentUser?.id == Self.pendingGuest.id
+                KeychainStore.deleteAccessToken()
+                connectionStatus = nil
+                if cachedGuest && !Self.didExplicitlySignOut {
+                    state = .authenticated(Self.pendingGuest)
+                    await establishGuestSession()
+                    return
+                }
+                Self.markSignedOut()
+                state = .unauthenticated
+            case .transport:
+                keepRestoredSession(status: .offline)
+            case .badStatus(let code, _) where code >= 500:
+                keepRestoredSession(status: .wakingUp)
+            default:
+                keepRestoredSession(status: .wakingUp)
+            }
+        } catch {
+            keepRestoredSession(status: .offline)
+        }
+    }
+
+    private func keepRestoredSession(status: AuthConnectionStatus) {
+        connectionStatus = status
+        if case .authenticated = state {
+            return
+        }
+        if let cached = KeychainStore.readCachedUser() {
+            state = .authenticated(cached)
+            return
+        }
+        state = .authenticated(
+            UserProfile(id: "restored-session", provider: .guest, email: nil, displayName: "Guest")
+        )
+        restoreValidationTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            await self.validateRestoredSession()
+        }
+    }
+
+    private func runGuestBootstrap() async {
+        var delay: Double = 1
+        for attempt in 0..<6 {
+            do {
+                let response = try await api.signInAsGuest()
+                try persist(response)
+                connectionStatus = nil
+                return
+            } catch let error as APIClientError {
+                switch error {
+                case .transport:
+                    connectionStatus = .offline
+                case .badStatus(let code, _) where code >= 500:
+                    connectionStatus = .wakingUp
+                default:
+                    connectionStatus = .wakingUp
+                }
+                if attempt == 5 {
+                    errorMessage = nil
+                    return
+                }
+            } catch {
+                connectionStatus = .offline
+                if attempt == 5 { return }
+            }
+            try? await Task.sleep(for: .seconds(delay))
+            delay = min(delay * 2, 16)
         }
     }
 
     private func persist(_ response: AuthResponse) throws {
         KeychainStore.saveAccessToken(response.accessToken)
+        KeychainStore.saveCachedUser(response.user)
+        Self.clearSignedOutFlag()
+        connectionStatus = nil
         state = .authenticated(response.user)
     }
 
@@ -162,10 +355,10 @@ final class AuthManager: NSObject, ObservableObject {
         }
     }
 
-    private func performGoogleSignIn() async throws -> URL {
+    private func performGoogleSignIn(guestToken: String?) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(
-                url: api.googleStartURL(),
+                url: api.googleStartURL(guestToken: guestToken),
                 callbackURLScheme: "microlearn"
             ) { callbackURL, error in
                 if let error {
@@ -185,6 +378,18 @@ final class AuthManager: NSObject, ObservableObject {
                 continuation.resume(throwing: APIClientError.badStatus(-1, "Unable to start Google sign-in."))
             }
         }
+    }
+
+    private static var didExplicitlySignOut: Bool {
+        UserDefaults.standard.bool(forKey: signedOutKey)
+    }
+
+    private static func markSignedOut() {
+        UserDefaults.standard.set(true, forKey: signedOutKey)
+    }
+
+    private static func clearSignedOutFlag() {
+        UserDefaults.standard.set(false, forKey: signedOutKey)
     }
 
     private static func formattedName(_ components: PersonNameComponents?) -> String? {

@@ -89,17 +89,28 @@ final class APIClient: @unchecked Sendable {
         try await get("/health", authenticated: false)
     }
 
-    func signInWithApple(identityToken: String, fullName: String?, email: String?) async throws -> AuthResponse {
+    func signInWithApple(
+        identityToken: String,
+        fullName: String?,
+        email: String?,
+        guestToken: String? = nil
+    ) async throws -> AuthResponse {
         let body = AppleAuthRequest(identityToken: identityToken, fullName: fullName, email: email)
-        return try await post("/v1/auth/apple", body: body, authenticated: false)
+        return try await post(
+            "/v1/auth/apple",
+            body: body,
+            authenticated: false,
+            bearerToken: guestToken,
+            timeout: 60
+        )
     }
 
     func signInAsGuest() async throws -> AuthResponse {
-        try await post("/v1/auth/guest", body: Optional<String>.none, authenticated: false)
+        try await post("/v1/auth/guest", body: Optional<String>.none, authenticated: false, timeout: 60)
     }
 
     func fetchMe() async throws -> UserProfile {
-        let response: MeResponse = try await get("/v1/auth/me")
+        let response: MeResponse = try await get("/v1/auth/me", timeout: 60)
         return response.user
     }
 
@@ -107,19 +118,26 @@ final class APIClient: @unchecked Sendable {
         try await delete("/v1/auth/me")
     }
 
-    func googleStartURL(appRedirect: String = "microlearn://auth/callback") -> URL {
+    func googleStartURL(
+        appRedirect: String = "microlearn://auth/callback",
+        guestToken: String? = nil
+    ) -> URL {
         let start = URL(string: "/v1/auth/google/start", relativeTo: baseURL)?.absoluteURL
             ?? baseURL.appendingPathComponent("v1/auth/google/start")
         var components = URLComponents(url: start, resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "app_redirect", value: appRedirect)]
+        var items = [URLQueryItem(name: "app_redirect", value: appRedirect)]
+        if let guestToken, !guestToken.isEmpty {
+            items.append(URLQueryItem(name: "guest_token", value: guestToken))
+        }
+        components?.queryItems = items
         return components?.url ?? start
     }
 
-    func ensureGoogleOAuthConfigured() async throws {
-        let url = googleStartURL()
+    func ensureGoogleOAuthConfigured(guestToken: String? = nil) async throws {
+        let url = googleStartURL(guestToken: guestToken)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 30
+        request.timeoutInterval = 60
         let (_, response) = try await session.data(for: request, delegate: RedirectBlockingDelegate.shared)
         guard let http = response as? HTTPURLResponse else {
             throw APIClientError.badStatus(-1, "No HTTP response")
@@ -205,13 +223,29 @@ final class APIClient: @unchecked Sendable {
         return try await post("/v1/sessions/weaknesses", body: body)
     }
 
-    private func get<T: Decodable>(_ path: String, authenticated: Bool = true) async throws -> T {
-        let request = try makeRequest(path: path, method: "GET", authenticated: authenticated)
+    private func get<T: Decodable>(
+        _ path: String,
+        authenticated: Bool = true,
+        timeout: TimeInterval = 60
+    ) async throws -> T {
+        let request = try makeRequest(path: path, method: "GET", authenticated: authenticated, timeout: timeout)
         return try await send(request)
     }
 
-    private func post<T: Decodable, Body: Encodable>(_ path: String, body: Body?, authenticated: Bool = true) async throws -> T {
-        var request = try makeRequest(path: path, method: "POST", authenticated: authenticated)
+    private func post<T: Decodable, Body: Encodable>(
+        _ path: String,
+        body: Body?,
+        authenticated: Bool = true,
+        bearerToken: String? = nil,
+        timeout: TimeInterval = 60
+    ) async throws -> T {
+        var request = try makeRequest(
+            path: path,
+            method: "POST",
+            authenticated: authenticated,
+            bearerToken: bearerToken,
+            timeout: timeout
+        )
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try encoder.encode(body)
@@ -265,14 +299,22 @@ final class APIClient: @unchecked Sendable {
         return data
     }
 
-    private func makeRequest(path: String, method: String, authenticated: Bool) throws -> URLRequest {
+    private func makeRequest(
+        path: String,
+        method: String,
+        authenticated: Bool,
+        bearerToken: String? = nil,
+        timeout: TimeInterval = 60
+    ) throws -> URLRequest {
         guard let url = URL(string: path, relativeTo: baseURL) else {
             throw APIClientError.invalidURL
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 30
-        if authenticated, let token = tokenProvider(), !token.isEmpty {
+        request.timeoutInterval = timeout
+        if let bearerToken, !bearerToken.isEmpty {
+            request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        } else if authenticated, let token = tokenProvider(), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         return request
@@ -290,7 +332,10 @@ final class APIClient: @unchecked Sendable {
             throw APIClientError.badStatus(-1, "No HTTP response")
         }
         if http.statusCode == 401 {
-            onUnauthorized?()
+            let sentToken = request.value(forHTTPHeaderField: "Authorization")?.isEmpty == false
+            if sentToken {
+                onUnauthorized?()
+            }
             let message = (try? decoder.decode(APIErrorBody.self, from: data))?.detail
                 ?? "Please sign in again."
             throw APIClientError.unauthorized(message)

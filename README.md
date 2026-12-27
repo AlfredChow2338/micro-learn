@@ -77,7 +77,7 @@ open MicroLearn.xcodeproj
 
 Run the `MicroLearn` scheme on an iOS 17+ simulator. Debug and Release builds talk to `https://micro-learn-l9pa.onrender.com` by default. Override the URL from the Home settings gear when you want a local API.
 
-The app opens on a Duolingo-style sign-in screen: Continue with Apple, Continue with Google, or Continue as guest. Session tokens are stored in the Keychain. Sign in with Apple needs the `com.apple.developer.applesignin` entitlement from `ios/MicroLearn/MicroLearn.entitlements`. Google uses `ASWebAuthenticationSession` and the `microlearn://` URL scheme. Account deletion is in the Home settings sheet.
+The app opens on Home with a local 6-card Starter Deck, so a first session can start immediately. A guest session is created in the background. After the first completed round, guests can save progress with Apple or Google. Session tokens and the last signed-in user are stored in the Keychain. Sign in with Apple needs the `com.apple.developer.applesignin` entitlement from `ios/MicroLearn/MicroLearn.entitlements`. Google uses `ASWebAuthenticationSession` and the `microlearn://` URL scheme. Account deletion is in the Home settings sheet.
 
 ## Deploy for Free (Render / Cloudflare Tunnel) & TestFlight
 

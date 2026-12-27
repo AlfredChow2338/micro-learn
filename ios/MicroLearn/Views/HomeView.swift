@@ -12,6 +12,13 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         unitBanner
+                        uploadNotesCTA
+                        if auth.isGuest && model.showGuestSyncBanner {
+                            guestSyncBanner
+                        }
+                        if let status = auth.connectionStatus {
+                            connectionBanner(status)
+                        }
                         if !model.weaknesses.isEmpty {
                             weaknessesBanner
                         }
@@ -26,7 +33,12 @@ struct HomeView: View {
                 }
 
                 Button(model.isStartingSession ? "Starting" : "Start 60s Session") {
-                    Task { await model.startSession() }
+                    Task {
+                        if model.decks.contains(where: { $0.status == .ready && $0.cardCount > 0 }) {
+                            await auth.establishGuestSession()
+                        }
+                        await model.startSession()
+                    }
                 }
                 .buttonStyle(DuoButtonStyle(kind: .primary))
                 .disabled(!model.hasReadyDeck || model.isStartingSession)
@@ -45,6 +57,20 @@ struct HomeView: View {
             .sheet(isPresented: $model.showUpload) {
                 UploadSheetView()
                     .environment(model)
+                    .environmentObject(auth)
+            }
+            .sheet(isPresented: Binding(
+                get: { auth.showSaveProgress },
+                set: { newValue in
+                    if !newValue {
+                        auth.dismissSaveProgress()
+                    }
+                }
+            )) {
+                AuthView(mode: .saveProgress)
+                    .environmentObject(auth)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             }
             .navigationDestination(isPresented: $model.showWeaknesses) {
                 WeaknessesView()
@@ -61,14 +87,26 @@ struct HomeView: View {
                 } else if let summary = model.sessionSummary {
                     SessionSummaryView(summary: summary)
                         .environment(model)
+                        .environmentObject(auth)
                 }
             }
             .task {
-                await model.refreshDecks()
+                await auth.establishGuestSession()
+                if auth.hasAccessToken {
+                    await model.refreshDecks()
+                }
                 await pollWhileProcessing()
             }
             .refreshable {
-                await model.refreshDecks()
+                await auth.establishGuestSession()
+                if auth.hasAccessToken {
+                    await model.refreshDecks()
+                }
+            }
+            .onChange(of: auth.state) { _, newState in
+                if case .authenticated(let user) = newState, user.id != "pending-guest" {
+                    Task { await model.refreshDecks() }
+                }
             }
         }
     }
@@ -152,6 +190,82 @@ struct HomeView: View {
         .padding(.bottom, 4)
     }
 
+    private var uploadNotesCTA: some View {
+        Button {
+            Haptics.tap()
+            Task {
+                await auth.establishGuestSession()
+                model.showUpload = true
+            }
+        } label: {
+            HStack(spacing: 14) {
+                DuoIconBadge(
+                    systemName: "square.and.arrow.up.fill",
+                    fill: DuoTheme.beeGold,
+                    lip: DuoTheme.beeGoldLip,
+                    size: 48
+                )
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Upload notes")
+                        .duoFont(20, weight: .heavy)
+                        .foregroundStyle(DuoTheme.snow)
+                    Text("Turn a .pdf, .txt, or .png into a 60-second quiz")
+                        .duoFont(14, weight: .semibold)
+                        .foregroundStyle(DuoTheme.macawBlueFill)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .foregroundStyle(DuoTheme.snow)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(DuoUploadCTAStyle())
+        .accessibilityLabel("Upload notes")
+        .accessibilityHint("Turn PDF, TXT, or PNG notes into a 60-second quiz")
+    }
+
+    private var guestSyncBanner: some View {
+        Button {
+            Haptics.tap()
+            auth.presentSaveProgress()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "person.crop.circle")
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(DuoTheme.macawBlue)
+                Text("Guest mode · Sign in to sync")
+                    .duoFont(14, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(DuoTheme.hare)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(DuoTheme.macawBlueFill)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Guest mode, sign in to sync")
+    }
+
+    private func connectionBanner(_ status: AuthConnectionStatus) -> some View {
+        Text(status.message)
+            .duoFont(13, weight: .semibold)
+            .foregroundStyle(DuoTheme.wolf)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DuoTheme.polar)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityLabel(status.message)
+    }
+
     private var weaknessesBanner: some View {
         Button {
             Haptics.tap()
@@ -188,8 +302,8 @@ struct HomeView: View {
     }
 
     private var bannerSummary: String {
-        let deckCount = model.decks.count
-        let cardCount = model.decks.reduce(0) { $0 + $1.cardCount }
+        let deckCount = model.displayedDecks.count
+        let cardCount = model.displayedDecks.reduce(0) { $0 + $1.cardCount }
         let deckWord = deckCount == 1 ? "deck" : "decks"
         let cardWord = cardCount == 1 ? "card" : "cards"
         return "\(deckCount) \(deckWord) · \(cardCount) \(cardWord)"
@@ -197,7 +311,12 @@ struct HomeView: View {
 
     private var deckSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if model.isLoadingDecks && model.decks.isEmpty {
+            LazyVStack(spacing: 12) {
+                ForEach(Array(model.displayedDecks.enumerated()), id: \.element.id) { index, deck in
+                    deckRow(deck, accentIndex: index)
+                }
+            }
+            if model.isLoadingDecks && model.decks.isEmpty && auth.hasAccessToken {
                 DuoCardSurface {
                     HStack(spacing: 12) {
                         ProgressView()
@@ -209,52 +328,42 @@ struct HomeView: View {
                     }
                     .padding(16)
                 }
-            } else if model.decks.isEmpty {
-                emptyState
-            } else {
-                LazyVStack(spacing: 12) {
-                    ForEach(Array(model.decks.enumerated()), id: \.element.id) { index, deck in
-                        deckRow(deck, accentIndex: index)
-                    }
-                }
             }
-        }
-    }
-
-    private var emptyState: some View {
-        DuoCardSurface {
-            VStack(spacing: 12) {
-                DuoIconBadge(systemName: "books.vertical.fill", fill: DuoTheme.beeGold, lip: DuoTheme.beeGoldLip)
-                Text("No decks yet")
-                    .duoFont(20, weight: .heavy)
-                    .foregroundStyle(DuoTheme.eel)
-                Text("Tap + to upload notes and build your first 60-second session.")
-                    .duoFont(17, weight: .medium)
-                    .foregroundStyle(DuoTheme.wolf)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(24)
         }
     }
 
     private func deckRow(_ deck: Deck, accentIndex: Int) -> some View {
         Button {
             guard deck.status == .ready, deck.cardCount > 0 else { return }
-            Task { await model.startSession(deckId: deck.id) }
+            Task {
+                if !StarterDeck.isStarterDeck(deck.id) {
+                    await auth.establishGuestSession()
+                }
+                await model.startSession(deckId: deck.id)
+            }
         } label: {
             HStack(spacing: 12) {
                 DuoIconBadge(
-                    systemName: iconName(for: deck.sourceType),
+                    systemName: StarterDeck.isStarterDeck(deck.id) ? "bolt.fill" : iconName(for: deck.sourceType),
                     fill: accentFill(accentIndex),
                     lip: accentLip(accentIndex),
                     size: 40
                 )
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(deck.title)
-                        .duoFont(17, weight: .heavy)
-                        .foregroundStyle(DuoTheme.eel)
-                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 8) {
+                        Text(deck.title)
+                            .duoFont(17, weight: .heavy)
+                            .foregroundStyle(DuoTheme.eel)
+                            .multilineTextAlignment(.leading)
+                        if StarterDeck.isStarterDeck(deck.id) {
+                            DuoPill(
+                                text: "STARTER DECK",
+                                fill: DuoTheme.beeGoldSoft,
+                                foreground: DuoTheme.eel,
+                                border: DuoTheme.beeGold
+                            )
+                        }
+                    }
                     Text("\(deck.cardCount) cards")
                         .duoFont(13, weight: .semibold)
                         .foregroundStyle(DuoTheme.wolf)
@@ -326,11 +435,28 @@ struct HomeView: View {
 
     private func pollWhileProcessing() async {
         while !Task.isCancelled {
-            if model.hasProcessingDeck {
+            if model.hasProcessingDeck, auth.hasAccessToken {
                 await model.refreshDecks()
             }
             try? await Task.sleep(for: .seconds(1.2))
         }
+    }
+}
+
+private struct DuoUploadCTAStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(DuoTheme.macawBlueLip)
+            configuration.label
+                .background {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(DuoTheme.macawBlue)
+                }
+                .offset(y: pressed ? 4 : 0)
+        }
+        .padding(.bottom, 4)
     }
 }
 
@@ -487,4 +613,21 @@ private struct APIOverrideSheet: View {
     HomeView()
         .environment(AppModel())
         .environmentObject(AuthManager())
+}
+
+#Preview("Home guest banner") {
+    HomeGuestBannerPreview()
+}
+
+private struct HomeGuestBannerPreview: View {
+    @State private var model = AppModel()
+
+    var body: some View {
+        HomeView()
+            .environment(model)
+            .environmentObject(AuthManager())
+            .onAppear {
+                model.showGuestSyncBanner = true
+            }
+    }
 }

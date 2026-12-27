@@ -1,23 +1,35 @@
 import SwiftUI
 
+enum AuthViewMode {
+    case gate
+    case saveProgress
+}
+
 struct AuthView: View {
     @EnvironmentObject private var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+    var mode: AuthViewMode = .gate
 
     var body: some View {
         VStack(spacing: 0) {
+            if mode == .saveProgress {
+                saveProgressHeader
+            }
+
             Spacer(minLength: 24)
 
             VStack(spacing: 16) {
                 DuoIconBadge(
-                    systemName: "bolt.fill",
+                    systemName: mode == .saveProgress ? "icloud.fill" : "bolt.fill",
                     fill: DuoTheme.featherGreen,
                     lip: DuoTheme.featherGreenLip,
                     size: 72
                 )
-                Text("MicroLearn")
+                Text(mode == .saveProgress ? "Save your progress" : "MicroLearn")
                     .duoFont(34, weight: .heavy)
                     .foregroundStyle(DuoTheme.eel)
-                Text("60-second revision bursts from your notes")
+                    .multilineTextAlignment(.center)
+                Text(subtitle)
                     .duoFont(17, weight: .medium)
                     .foregroundStyle(DuoTheme.wolf)
                     .multilineTextAlignment(.center)
@@ -62,14 +74,26 @@ struct AuthView: View {
                 .disabled(auth.isBusy)
                 .accessibilityLabel("Continue with Google")
 
-                Button("Continue as guest") {
-                    Task { await auth.signInAsGuest() }
+                if mode == .gate {
+                    Button("Continue as guest") {
+                        Task { await auth.signInAsGuest() }
+                    }
+                    .duoFont(16, weight: .heavy)
+                    .foregroundStyle(DuoTheme.macawBlue)
+                    .padding(.top, 6)
+                    .disabled(auth.isBusy)
+                    .accessibilityLabel("Continue as guest")
+                } else {
+                    Button("Not now") {
+                        auth.dismissSaveProgress()
+                        dismiss()
+                    }
+                    .duoFont(16, weight: .heavy)
+                    .foregroundStyle(DuoTheme.macawBlue)
+                    .padding(.top, 6)
+                    .disabled(auth.isBusy)
+                    .accessibilityLabel("Not now")
                 }
-                .duoFont(16, weight: .heavy)
-                .foregroundStyle(DuoTheme.macawBlue)
-                .padding(.top, 6)
-                .disabled(auth.isBusy)
-                .accessibilityLabel("Continue as guest")
             }
             .padding(.horizontal, DuoTheme.margin)
             .padding(.bottom, 28)
@@ -84,6 +108,38 @@ struct AuthView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
+        .onChange(of: auth.state) { _, newState in
+            if mode == .saveProgress, case .authenticated(let user) = newState, user.provider != .guest {
+                dismiss()
+            }
+        }
+    }
+
+    private var subtitle: String {
+        switch mode {
+        case .gate:
+            return "60-second revision bursts from your notes"
+        case .saveProgress:
+            return "Sign in with Apple or Google to keep this deck, your misses, and future rounds in sync."
+        }
+    }
+
+    private var saveProgressHeader: some View {
+        HStack {
+            Spacer()
+            Button {
+                auth.dismissSaveProgress()
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(DuoTheme.hare)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Dismiss save progress")
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
     }
 }
 
@@ -171,5 +227,10 @@ private struct GoogleGMark: View {
 
 #Preview("Auth") {
     AuthView()
+        .environmentObject(AuthManager())
+}
+
+#Preview("Save progress") {
+    AuthView(mode: .saveProgress)
         .environmentObject(AuthManager())
 }
