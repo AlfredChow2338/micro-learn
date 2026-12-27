@@ -551,6 +551,37 @@ private struct APIOverrideSheet: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
 
+                    if auth.currentUser?.provider == .guest {
+                        Text("Keep your decks")
+                            .duoFont(20, weight: .heavy)
+                            .foregroundStyle(DuoTheme.eel)
+                        Text("Sign in with Apple or Google to save this guest progress to your account.")
+                            .duoFont(17, weight: .medium)
+                            .foregroundStyle(DuoTheme.wolf)
+                        Button("Continue with Apple") {
+                            Task {
+                                await auth.signInWithApple()
+                                await model.refreshDecks()
+                                if auth.currentUser?.provider != .guest {
+                                    dismiss()
+                                }
+                            }
+                        }
+                        .buttonStyle(DuoButtonStyle(kind: .primary))
+                        .disabled(auth.isBusy)
+                        Button("Continue with Google") {
+                            Task {
+                                await auth.signInWithGoogle()
+                                await model.refreshDecks()
+                                if auth.currentUser?.provider != .guest {
+                                    dismiss()
+                                }
+                            }
+                        }
+                        .buttonStyle(DuoButtonStyle(kind: .outline))
+                        .disabled(auth.isBusy)
+                    }
+
                     Button("Save") {
                         model.applyAPIBaseURLOverride()
                         Task { await model.refreshDecks() }

@@ -100,14 +100,16 @@ def decode_access_token(token: str, settings: Settings) -> dict[str, Any]:
     return payload
 
 
-def mint_oauth_state(settings: Settings, app_redirect: str) -> str:
+def mint_oauth_state(settings: Settings, app_redirect: str, guest_user_id: str | None = None) -> str:
     now = datetime.now(UTC)
-    payload = {
+    payload: dict[str, Any] = {
         "typ": "oauth_state",
         "app_redirect": app_redirect,
         "iat": int(now.timestamp()),
         "exp": int((now + OAUTH_STATE_TTL).timestamp()),
     }
+    if guest_user_id:
+        payload["guest_user_id"] = guest_user_id
     return jwt.encode(payload, jwt_secret(settings), algorithm="HS256")
 
 
@@ -303,3 +305,49 @@ def get_current_user(request: Request) -> User:
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+def _bearer_token(request: Request) -> str | None:
+    header = request.headers.get("Authorization") or request.headers.get("authorization")
+    if not header or not header.lower().startswith("bearer "):
+        return None
+    token = header.split(" ", 1)[1].strip()
+    return token or None
+
+
+def resolve_linkable_guest_user_id(request: Request, extra_token: str | None = None) -> str | None:
+    """Return a guest user id from an optional token, or None if it cannot be linked.
+
+    Missing, invalid, expired, or non-guest tokens are ignored so Apple/Google
+    sign-in still succeeds.
+    """
+    candidates: list[str] = []
+    header_token = _bearer_token(request)
+    if header_token:
+        candidates.append(header_token)
+    extra = (extra_token or "").strip()
+    if extra and extra not in candidates:
+        candidates.append(extra)
+    if not candidates:
+        return None
+    settings: Settings = request.app.state.settings
+    db = request.app.state.db
+    for token in candidates:
+        try:
+            payload = decode_access_token(token, settings)
+        except AuthError:
+            continue
+        user = cast(User | None, db.get_user(str(payload["sub"])))
+        if user is not None and user.provider == "guest":
+            return user.id
+    return None
+
+
+def guest_user_id_from_oauth_state(payload: dict[str, Any], request: Request) -> str | None:
+    raw = payload.get("guest_user_id")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    user = cast(User | None, request.app.state.db.get_user(raw.strip()))
+    if user is None or user.provider != "guest":
+        return None
+    return user.id

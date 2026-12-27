@@ -12,8 +12,10 @@ from app.auth import (
     decode_oauth_state,
     get_auth_runtime,
     get_current_user,
+    guest_user_id_from_oauth_state,
     mint_access_token,
     mint_oauth_state,
+    resolve_linkable_guest_user_id,
     validate_app_redirect,
 )
 from app.schemas import (
@@ -77,11 +79,12 @@ def sign_in_with_apple(body: AppleAuthRequest, request: Request) -> AuthResponse
         claims = runtime.apple_verifier.verify(body.identity_token, audience)
     except AuthError as exc:
         raise HTTPException(status_code=401, detail=exc.message) from exc
-    user = request.app.state.db.upsert_oauth_user(
+    user = request.app.state.db.complete_oauth_sign_in(
         provider="apple",
         provider_sub=str(claims["sub"]),
         email=_claim_email(claims, body.email),
         display_name=_claim_name(claims, body.full_name),
+        guest_user_id=resolve_linkable_guest_user_id(request, body.guest_token),
     )
     return _auth_response(user, request)
 
@@ -95,11 +98,12 @@ def sign_in_with_google(body: GoogleAuthRequest, request: Request) -> AuthRespon
         claims = runtime.google_verifier.verify(body.id_token, audience)
     except AuthError as exc:
         raise HTTPException(status_code=401, detail=exc.message) from exc
-    user = request.app.state.db.upsert_oauth_user(
+    user = request.app.state.db.complete_oauth_sign_in(
         provider="google",
         provider_sub=str(claims["sub"]),
         email=_claim_email(claims, None),
         display_name=_claim_name(claims, None),
+        guest_user_id=resolve_linkable_guest_user_id(request, body.guest_token),
     )
     return _auth_response(user, request)
 
@@ -108,6 +112,7 @@ def sign_in_with_google(body: GoogleAuthRequest, request: Request) -> AuthRespon
 def start_google_oauth(
     request: Request,
     app_redirect: str | None = Query(default=None),
+    guest_token: str | None = Query(default=None),
 ) -> RedirectResponse:
     settings = request.app.state.settings
     if not settings.google_oauth_configured:
@@ -116,7 +121,8 @@ def start_google_oauth(
             detail="Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
         )
     redirect = validate_app_redirect(app_redirect)
-    state = mint_oauth_state(settings, redirect)
+    guest_user_id = resolve_linkable_guest_user_id(request, guest_token)
+    state = mint_oauth_state(settings, redirect, guest_user_id=guest_user_id)
     callback = (settings.google_redirect_uri or "").strip() or str(
         request.base_url.replace(path="/v1/auth/google/callback")
     )
@@ -172,11 +178,12 @@ def google_oauth_callback(
             raise AuthError("Google token response did not include an id_token")
         audience = (settings.google_client_id or "").strip() or None
         claims = runtime.google_verifier.verify(id_token, audience)
-        user = request.app.state.db.upsert_oauth_user(
+        user = request.app.state.db.complete_oauth_sign_in(
             provider="google",
             provider_sub=str(claims["sub"]),
             email=_claim_email(claims, None),
             display_name=_claim_name(claims, None),
+            guest_user_id=guest_user_id_from_oauth_state(state_payload, request),
         )
         access_token = mint_access_token(user, settings)
         return RedirectResponse(

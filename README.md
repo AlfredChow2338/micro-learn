@@ -37,7 +37,7 @@ export LLM_MODEL=deepseek-chat
 
 If `LLM_API_KEY` is unset, a deterministic local generator is used.
 
-User auth uses Sign in with Apple, Google OAuth, and a guest fallback. Set `AUTH_JWT_SECRET` in production. Apple and Google audience checks use `APPLE_CLIENT_ID` and `GOOGLE_CLIENT_ID`. The iOS Google browser flow also needs `GOOGLE_CLIENT_SECRET` and, optionally, `GOOGLE_REDIRECT_URI`. See `backend/README.md`.
+User auth uses Sign in with Apple, Google OAuth, and a guest fallback. Set `AUTH_JWT_SECRET` in production. Apple and Google audience checks use `APPLE_CLIENT_ID` and `GOOGLE_CLIENT_ID`. The iOS Google browser flow also needs `GOOGLE_CLIENT_SECRET` and, optionally, `GOOGLE_REDIRECT_URI`. A signed-in guest can upgrade to Apple or Google and keep their decks, sessions, and weaknesses. Persistence uses SQLite by default, or Postgres when `DATABASE_URL` is set. See `backend/README.md`.
 
 Generation traces are written as JSONL to `backend/traces/generation_traces.jsonl` (`TRACE_LOG_PATH` overrides the path).
 
@@ -81,6 +81,6 @@ The app opens on Home with a local 6-card Starter Deck, so a first session can s
 
 ## Deploy for Free (Render / Cloudflare Tunnel) & TestFlight
 
-1. **Deploy the API.** On [Render](https://render.com), create a free Web Service from this repo (`render.yaml` uses `backend/Dockerfile`, health check `/health`). Set `LLM_API_KEY` in the Render dashboard; do not commit it. For a local HTTPS URL instead, run `cloudflared tunnel --url http://127.0.0.1:8000`.
+1. **Deploy the API.** On [Render](https://render.com), create a free Web Service from this repo (`render.yaml` uses `backend/Dockerfile`, health check `/health`). Set `LLM_API_KEY` and, for persistent storage, `DATABASE_URL` (Supabase IPv4 pooler) in the Render dashboard; do not commit them. For a local HTTPS URL instead, run `cloudflared tunnel --url http://127.0.0.1:8000`.
 2. **Point the app at the API.** Debug and Release builds use `https://micro-learn-l9pa.onrender.com` from `ios/project.yml` / `Info.plist`. TestFlight builds can also override the URL in-app with the Home settings gear.
 3. **Upload to TestFlight.** In Xcode, add the 1024×1024 icon to `AppIcon`, archive the Release scheme, and upload an Internal Testing build. `ITSAppUsesNonExemptEncryption` is already `false`.

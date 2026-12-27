@@ -69,6 +69,7 @@ def settings(tmp_path: Path) -> Settings:
         llm_api_key=None,
         trace_log_path=tmp_path / "traces" / "generation_traces.jsonl",
         auth_jwt_secret="test-auth-jwt-secret-32bytes-min",
+        database_url=None,
     )
 
 

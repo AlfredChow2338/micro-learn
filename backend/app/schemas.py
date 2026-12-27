@@ -35,10 +35,12 @@ class AppleAuthRequest(BaseModel):
     identity_token: str = Field(min_length=1)
     full_name: str | None = None
     email: str | None = None
+    guest_token: str | None = None
 
 
 class GoogleAuthRequest(BaseModel):
     id_token: str = Field(min_length=1)
+    guest_token: str | None = None
 
 
 class DeckOut(BaseModel):
