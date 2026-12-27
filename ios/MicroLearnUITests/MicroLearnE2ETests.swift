@@ -49,17 +49,30 @@ final class MicroLearnE2ETests: XCTestCase {
         XCTAssertTrue(app.buttons["upload.png"].exists)
         XCTAssertTrue(app.textViews["upload.pasteEditor"].exists)
 
-        app.textViews["upload.pasteEditor"].tap()
-        app.textViews["upload.pasteEditor"].typeText(
+        let pasteEditor = app.textViews["upload.pasteEditor"]
+        pasteEditor.tap()
+        pasteEditor.typeText(
             "Photosynthesis converts light energy into chemical energy in plants."
         )
+        XCTAssertTrue(
+            ((pasteEditor.value as? String) ?? "").contains("Photosynthesis"),
+            "Paste editor did not keep the typed notes."
+        )
         if app.keyboards.element.exists {
-            app.swipeDown()
+            app.staticTexts["Add notes"].tap()
         }
-        XCTAssertTrue(app.buttons["upload.submitButton"].waitForExistence(timeout: 2))
-        app.buttons["upload.submitButton"].tap()
+        let submit = app.buttons["upload.submitButton"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 2))
+        XCTAssertTrue(submit.isEnabled, "Upload stayed disabled after pasting notes.")
+        submit.tap()
 
-        XCTAssertTrue(app.buttons["home.deck.uitest-uploaded"].waitForExistence(timeout: 12))
+        let uploadedDeck = app.buttons["home.deck.uitest-uploaded"]
+        if !uploadedDeck.waitForExistence(timeout: 12) {
+            let errorText = app.staticTexts["upload.error"].exists
+                ? (app.staticTexts["upload.error"].label)
+                : "none"
+            XCTFail("Uploaded deck did not appear. Upload error: \(errorText). UI: \(app.debugDescription)")
+        }
     }
 
     func testStarterQuizLoopCoversMCQFillBlankAndConceptCards() {

@@ -125,6 +125,7 @@ struct UploadSheetView: View {
                     Text(errorMessage)
                         .duoFont(14, weight: .semibold)
                         .foregroundStyle(DuoTheme.cardinalRedText)
+                        .accessibilityIdentifier("upload.error")
                 }
 
                 Button("Upload paste") {
@@ -146,6 +147,7 @@ struct UploadSheetView: View {
             }
             .padding(DuoTheme.margin)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var generatingView: some View {
@@ -264,8 +266,12 @@ struct UploadSheetView: View {
         uploadProgress = 0.18
         defer { isUploading = false }
         do {
-            try await withTimeout(seconds: 8) {
+            if auth.hasAccessToken {
                 await auth.establishGuestSession()
+            } else {
+                try await withTimeout(seconds: 8) {
+                    await auth.establishGuestSession()
+                }
             }
             if !auth.hasAccessToken {
                 throw APIClientError.transport(
@@ -290,32 +296,28 @@ struct UploadSheetView: View {
     }
 
     private func withTimeout(seconds: Double, work: @escaping @MainActor () async -> Void) async throws {
-        let finishedInTime = try await withThrowingTaskGroup(of: Bool.self) { group in
-            group.addTask { @MainActor in
-                await work()
-                return true
-            }
-            group.addTask {
+        let timeoutError = APIClientError.transport(
+            NSError(
+                domain: "MicroLearn",
+                code: -1001,
+                userInfo: [NSLocalizedDescriptionKey: "The study server took too long. You can cancel and retry."]
+            )
+        )
+        let gate = TimeoutGate()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let timerTask = Task {
                 do {
                     try await Task.sleep(for: .seconds(seconds))
-                    return false
+                    gate.finish(.failure(timeoutError), continuation: continuation)
                 } catch {
                     // The timer is cancelled after the guest session finishes.
-                    return true
                 }
             }
-            let first = try await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
-        if !finishedInTime {
-            throw APIClientError.transport(
-                NSError(
-                    domain: "MicroLearn",
-                    code: -1001,
-                    userInfo: [NSLocalizedDescriptionKey: "The study server took too long. You can cancel and retry."]
-                )
-            )
+            Task { @MainActor in
+                await work()
+                timerTask.cancel()
+                gate.finish(.success(()), continuation: continuation)
+            }
         }
     }
 
@@ -326,6 +328,19 @@ struct UploadSheetView: View {
                 uploadProgress = min(uploadProgress + 0.08, 0.86)
             }
         }
+    }
+}
+
+private final class TimeoutGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+
+    func finish(_ result: Result<Void, Error>, continuation: CheckedContinuation<Void, Error>) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished else { return }
+        finished = true
+        continuation.resume(with: result)
     }
 }
 
