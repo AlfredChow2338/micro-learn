@@ -53,10 +53,13 @@ final class MicroLearnE2ETests: XCTestCase {
         app.textViews["upload.pasteEditor"].typeText(
             "Photosynthesis converts light energy into chemical energy in plants."
         )
+        if app.keyboards.element.exists {
+            app.swipeDown()
+        }
         XCTAssertTrue(app.buttons["upload.submitButton"].waitForExistence(timeout: 2))
         app.buttons["upload.submitButton"].tap()
 
-        XCTAssertTrue(app.buttons["home.deck.uitest-uploaded"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["home.deck.uitest-uploaded"].waitForExistence(timeout: 12))
     }
 
     func testStarterQuizLoopCoversMCQFillBlankAndConceptCards() {

@@ -290,22 +290,32 @@ struct UploadSheetView: View {
     }
 
     private func withTimeout(seconds: Double, work: @escaping @MainActor () async -> Void) async throws {
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        let finishedInTime = try await withThrowingTaskGroup(of: Bool.self) { group in
             group.addTask { @MainActor in
                 await work()
+                return true
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
-                throw APIClientError.transport(
-                    NSError(
-                        domain: "MicroLearn",
-                        code: -1001,
-                        userInfo: [NSLocalizedDescriptionKey: "The study server took too long. You can cancel and retry."]
-                    )
-                )
+                do {
+                    try await Task.sleep(for: .seconds(seconds))
+                    return false
+                } catch {
+                    // The timer is cancelled after the guest session finishes.
+                    return true
+                }
             }
-            try await group.next()
+            let first = try await group.next() ?? false
             group.cancelAll()
+            return first
+        }
+        if !finishedInTime {
+            throw APIClientError.transport(
+                NSError(
+                    domain: "MicroLearn",
+                    code: -1001,
+                    userInfo: [NSLocalizedDescriptionKey: "The study server took too long. You can cancel and retry."]
+                )
+            )
         }
     }
 
