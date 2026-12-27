@@ -4,18 +4,20 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth import AuthRuntime
 from app.config import Settings, get_settings
 from app.database import Database
-from app.routers import decks, health, materials, sessions, weaknesses
+from app.routers import auth, decks, health, materials, sessions, weaknesses
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, auth_runtime: AuthRuntime | None = None) -> FastAPI:
     resolved = settings or get_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = resolved
         app.state.db = Database(resolved)
+        app.state.auth = auth_runtime or AuthRuntime(resolved)
         yield
 
     app = FastAPI(
@@ -31,6 +33,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(health.router)
+    app.include_router(auth.router)
     app.include_router(decks.router)
     app.include_router(materials.router)
     app.include_router(sessions.router)

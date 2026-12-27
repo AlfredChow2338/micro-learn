@@ -428,6 +428,53 @@ struct WeaknessSessionRequest: Codable, Hashable {
     var topic: String? = nil
 }
 
+enum AuthProvider: String, Codable, Hashable {
+    case apple
+    case google
+    case guest
+
+    var pillLabel: String {
+        switch self {
+        case .apple: return "Apple"
+        case .google: return "Google"
+        case .guest: return "Guest"
+        }
+    }
+}
+
+struct UserProfile: Codable, Hashable, Identifiable {
+    let id: String
+    let provider: AuthProvider
+    let email: String?
+    let displayName: String?
+
+    var title: String {
+        if let displayName, !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return displayName
+        }
+        if let email, !email.isEmpty {
+            return email
+        }
+        return provider == .guest ? "Guest" : "MicroLearn user"
+    }
+}
+
+struct AuthResponse: Codable, Hashable {
+    let accessToken: String
+    let tokenType: String
+    let user: UserProfile
+}
+
+struct MeResponse: Codable, Hashable {
+    let user: UserProfile
+}
+
+struct AppleAuthRequest: Codable, Hashable {
+    let identityToken: String
+    let fullName: String?
+    let email: String?
+}
+
 struct APIErrorBody: Codable {
     let detail: String?
 }

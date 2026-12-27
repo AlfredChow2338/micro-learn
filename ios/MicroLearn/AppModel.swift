@@ -108,4 +108,17 @@ final class AppModel {
         apiBaseURLDraft = api.baseURL.absoluteString
         showAPIOverride = false
     }
+
+    @MainActor
+    func resetAfterSignOut() {
+        decks = []
+        weaknesses = []
+        weakTopics = []
+        homeError = nil
+        showUpload = false
+        showWeaknesses = false
+        activeSession = nil
+        sessionSummary = nil
+        showAPIOverride = false
+    }
 }

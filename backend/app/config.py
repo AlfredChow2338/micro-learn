@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 10 * 1024 * 1024
     default_session_cards: int = 5
     session_target_seconds: int = 60
+    auth_jwt_secret: str | None = None
+    apple_client_id: str | None = None
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    google_redirect_uri: str | None = None
 
     @property
     def db_path(self) -> Path:
@@ -29,6 +34,12 @@ class Settings(BaseSettings):
     @property
     def llm_enabled(self) -> bool:
         return bool(self.llm_api_key and self.llm_api_key.strip())
+
+    @property
+    def google_oauth_configured(self) -> bool:
+        client_id = (self.google_client_id or "").strip()
+        client_secret = (self.google_client_secret or "").strip()
+        return bool(client_id and client_secret)
 
 
 @lru_cache

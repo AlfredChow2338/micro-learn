@@ -57,3 +57,6 @@ def test_startup_migrates_legacy_cards_without_topic(tmp_path: Path) -> None:
     assert card["payload"]["topic"] == "General"
     weaknesses = db.list_unresolved_weaknesses()
     assert weaknesses == []
+    deck = db.get_deck("deck-1")
+    assert deck is not None
+    assert deck["user_id"] is None

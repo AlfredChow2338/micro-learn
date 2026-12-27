@@ -13,3 +13,13 @@ services:
         value: deepseek-chat
       - key: LLM_API_KEY
         sync: false
+      - key: AUTH_JWT_SECRET
+        sync: false
+      - key: APPLE_CLIENT_ID
+        value: com.alfredchow.microlearn
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        value: https://micro-learn-l9pa.onrender.com/v1/auth/google/callback

@@ -16,6 +16,11 @@ targets:
     platform: iOS
     sources:
       - path: MicroLearn
+    entitlements:
+      path: MicroLearn/MicroLearn.entitlements
+      properties:
+        com.apple.developer.applesignin:
+          - Default
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alfredchow.microlearn
@@ -31,6 +36,7 @@ targets:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: MicroLearn/MicroLearn.entitlements
       configs:
         Debug:
           API_BASE_URL: "https://micro-learn-l9pa.onrender.com"
@@ -47,5 +53,9 @@ targets:
         NSPhotoLibraryUsageDescription: Micro-learn uses photos of notes to build revision cards.
         ITSAppUsesNonExemptEncryption: false
         API_BASE_URL: $(API_BASE_URL)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.alfredchow.microlearn
+            CFBundleURLSchemes:
+              - microlearn
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

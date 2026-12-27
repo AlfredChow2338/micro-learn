@@ -7,10 +7,38 @@ DeckStatus = Literal["processing", "ready", "failed"]
 SourceType = Literal["pdf", "txt", "png"]
 CardType = Literal["mcq", "fill_blank", "concept_card"]
 SelfRating = Literal["got_it", "review_again"]
+AuthProvider = Literal["apple", "google", "guest"]
 
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
+
+
+class UserOut(BaseModel):
+    id: str
+    provider: AuthProvider
+    email: str | None = None
+    display_name: str | None = None
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    user: UserOut
+
+
+class MeResponse(BaseModel):
+    user: UserOut
+
+
+class AppleAuthRequest(BaseModel):
+    identity_token: str = Field(min_length=1)
+    full_name: str | None = None
+    email: str | None = None
+
+
+class GoogleAuthRequest(BaseModel):
+    id_token: str = Field(min_length=1)
 
 
 class DeckOut(BaseModel):
