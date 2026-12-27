@@ -91,7 +91,7 @@ final class APIClient: @unchecked Sendable {
 
     func signInWithApple(identityToken: String, fullName: String?, email: String?) async throws -> AuthResponse {
         let body = AppleAuthRequest(identityToken: identityToken, fullName: fullName, email: email)
-        return try await post("/v1/auth/apple", body: body, authenticated: false)
+        return try await post("/v1/auth/apple", body: body, authenticated: true)
     }
 
     func signInAsGuest() async throws -> AuthResponse {
@@ -107,11 +107,15 @@ final class APIClient: @unchecked Sendable {
         try await delete("/v1/auth/me")
     }
 
-    func googleStartURL(appRedirect: String = "microlearn://auth/callback") -> URL {
+    func googleStartURL(appRedirect: String = "microlearn://auth/callback", guestToken: String? = nil) -> URL {
         let start = URL(string: "/v1/auth/google/start", relativeTo: baseURL)?.absoluteURL
             ?? baseURL.appendingPathComponent("v1/auth/google/start")
         var components = URLComponents(url: start, resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "app_redirect", value: appRedirect)]
+        var items = [URLQueryItem(name: "app_redirect", value: appRedirect)]
+        if let guestToken, !guestToken.isEmpty {
+            items.append(URLQueryItem(name: "guest_token", value: guestToken))
+        }
+        components?.queryItems = items
         return components?.url ?? start
     }
 

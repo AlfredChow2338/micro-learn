@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +12,15 @@ from uuid import uuid4
 
 from app.auth import User
 from app.config import Settings
+from app.db import (
+    Dialect,
+    adapt_sql,
+    configured_database_url,
+    dialect_for_url,
+    normalize_database_url,
+    postgres_connect_kwargs,
+    split_sql_script,
+)
 
 _lock = threading.RLock()
 
@@ -119,14 +128,93 @@ def new_id() -> str:
     return str(uuid4())
 
 
-def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
-    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
-    return {str(row[1]) for row in rows}
+class CompatCursor:
+    def __init__(self, raw: Any, dialect: Dialect) -> None:
+        self._raw = raw
+        self._dialect = dialect
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> CompatCursor:
+        self._raw.execute(adapt_sql(sql, self._dialect), params)
+        return self
+
+    def fetchone(self) -> Any:
+        return self._raw.fetchone()
+
+    def fetchall(self) -> list[Any]:
+        return list(self._raw.fetchall())
 
 
-def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+class CompatConnection:
+    def __init__(self, raw: Any, dialect: Dialect) -> None:
+        self.raw = raw
+        self.dialect = dialect
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> CompatCursor:
+        cursor = self.cursor()
+        cursor.execute(sql, params)
+        return cursor
+
+    def cursor(self) -> CompatCursor:
+        return CompatCursor(self.raw.cursor(), self.dialect)
+
+    def executescript(self, script: str) -> None:
+        for statement in split_sql_script(script):
+            self.execute(statement)
+
+    def commit(self) -> None:
+        self.raw.commit()
+
+    def rollback(self) -> None:
+        self.raw.rollback()
+
+    def close(self) -> None:
+        self.raw.close()
+
+    def __enter__(self) -> CompatConnection:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        if exc_type is None:
+            self.commit()
+        else:
+            self.rollback()
+        self.close()
+
+
+def _row_mapping(row: Mapping[str, Any] | Any) -> dict[str, Any]:
+    if isinstance(row, dict):
+        return row
+    return dict(row)
+
+
+def _table_columns(conn: CompatConnection, table: str) -> set[str]:
+    if conn.dialect == "sqlite":
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        return {str(_row_mapping(row)["name"]) for row in rows}
+    rows = conn.execute(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = ?
+        """,
+        (table,),
+    ).fetchall()
+    return {str(_row_mapping(row)["column_name"]) for row in rows}
+
+
+def _table_exists(conn: CompatConnection, table: str) -> bool:
+    if conn.dialect == "sqlite":
+        row = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        return row is not None
     row = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        """
+        SELECT 1 AS present
+        FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = ?
+        """,
         (table,),
     ).fetchone()
     return row is not None
@@ -136,15 +224,28 @@ class Database:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.path = settings.db_path
+        self.database_url = configured_database_url(settings.database_url)
+        self.dialect: Dialect = dialect_for_url(self.database_url)
         self.settings.microlearn_data_dir.mkdir(parents=True, exist_ok=True)
         self.settings.uploads_dir.mkdir(parents=True, exist_ok=True)
         self.init_schema()
 
-    def connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        return conn
+    def connect(self) -> CompatConnection:
+        if self.dialect == "postgres":
+            import psycopg
+            from psycopg.rows import dict_row
+
+            assert self.database_url is not None
+            raw = psycopg.connect(
+                normalize_database_url(self.database_url),
+                row_factory=dict_row,
+                **postgres_connect_kwargs(),
+            )
+            return CompatConnection(raw, "postgres")
+        raw_sqlite = sqlite3.connect(self.path, check_same_thread=False)
+        raw_sqlite.row_factory = sqlite3.Row
+        raw_sqlite.execute("PRAGMA foreign_keys = ON")
+        return CompatConnection(raw_sqlite, "sqlite")
 
     def init_schema(self) -> None:
         with self.connect() as conn:
@@ -163,7 +264,7 @@ class Database:
             )
             conn.commit()
 
-    def _migrate(self, conn: sqlite3.Connection) -> None:
+    def _migrate(self, conn: CompatConnection) -> None:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -213,7 +314,7 @@ class Database:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT")
 
     @contextmanager
-    def cursor(self) -> Iterator[sqlite3.Cursor]:
+    def cursor(self) -> Iterator[CompatCursor]:
         with _lock:
             conn = self.connect()
             try:
@@ -226,8 +327,8 @@ class Database:
             finally:
                 conn.close()
 
-    def _user_from_row(self, row: sqlite3.Row | dict[str, Any]) -> User:
-        data = dict(row)
+    def _user_from_row(self, row: Mapping[str, Any] | Any) -> User:
+        data = _row_mapping(row)
         return User(
             id=str(data["id"]),
             provider=str(data["provider"]),
@@ -291,6 +392,78 @@ class Database:
         user = self.get_user(existing.id)
         assert user is not None
         return user
+
+    def complete_oauth_sign_in(
+        self,
+        *,
+        provider: str,
+        provider_sub: str,
+        email: str | None,
+        display_name: str | None,
+        guest_user_id: str | None = None,
+    ) -> User:
+        now = iso()
+        with self.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM users WHERE provider = ? AND provider_sub = ?",
+                (provider, provider_sub),
+            )
+            existing = cur.fetchone()
+            if existing is None:
+                user_id = new_id()
+                cur.execute(
+                    """
+                    INSERT INTO users (
+                        id, provider, provider_sub, email, display_name, created_at, last_login_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (user_id, provider, provider_sub, email, display_name, now, now),
+                )
+            else:
+                existing_user = self._user_from_row(existing)
+                user_id = existing_user.id
+                next_email = email if email else existing_user.email
+                next_name = display_name if display_name else existing_user.display_name
+                cur.execute(
+                    """
+                    UPDATE users
+                    SET email = ?, display_name = ?, last_login_at = ?
+                    WHERE id = ?
+                    """,
+                    (next_email, next_name, now, user_id),
+                )
+            if guest_user_id:
+                self._migrate_guest_to_user(cur, guest_user_id, user_id)
+            cur.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+            row = cur.fetchone()
+        assert row is not None
+        return self._user_from_row(row)
+
+    def _migrate_guest_to_user(self, cur: CompatCursor, guest_user_id: str, target_user_id: str) -> None:
+        if guest_user_id == target_user_id:
+            return
+        cur.execute("SELECT * FROM users WHERE id = ?", (guest_user_id,))
+        guest_row = cur.fetchone()
+        if guest_row is None:
+            return
+        guest = self._user_from_row(guest_row)
+        if guest.provider != "guest":
+            return
+        cur.execute(
+            "UPDATE decks SET user_id = ? WHERE user_id = ?",
+            (target_user_id, guest_user_id),
+        )
+        cur.execute(
+            "UPDATE sessions SET user_id = ? WHERE user_id = ?",
+            (target_user_id, guest_user_id),
+        )
+        # card_id is the weaknesses primary key, so reassigning user_id cannot
+        # collide with the destination account's existing rows.
+        cur.execute(
+            "UPDATE weaknesses SET user_id = ? WHERE user_id = ?",
+            (target_user_id, guest_user_id),
+        )
+        cur.execute("DELETE FROM users WHERE id = ? AND provider = 'guest'", (guest_user_id,))
 
     def create_guest_user(self) -> User:
         return self.upsert_oauth_user(
@@ -568,7 +741,7 @@ class Database:
                     """
                     UPDATE cards
                     SET due = 0,
-                        priority = MAX(0, priority - 20),
+                        priority = CASE WHEN priority - 20 < 0 THEN 0 ELSE priority - 20 END,
                         times_seen = times_seen + 1,
                         times_correct = times_correct + 1,
                         last_seen_at = ?

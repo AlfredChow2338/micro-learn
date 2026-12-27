@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     google_client_id: str | None = None
     google_client_secret: str | None = None
     google_redirect_uri: str | None = None
+    database_url: str | None = None
 
     @property
     def db_path(self) -> Path:

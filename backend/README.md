@@ -28,7 +28,36 @@ Sign in with Apple verifies RS256 identity tokens against `https://appleid.apple
 
 Guest fallback: `POST /v1/auth/guest`. Current user: `GET /v1/auth/me`. Account deletion: `DELETE /v1/auth/me`.
 
+When a signed-in guest upgrades to Apple or Google, send the current guest session as `Authorization: Bearer <guest_token>`. `POST /v1/auth/apple` and `POST /v1/auth/google` also accept an optional `guest_token` body field. `GET /v1/auth/google/start` accepts `guest_token` as a query parameter or Bearer header, stores the validated guest user id in the signed OAuth `state`, and migrates decks, sessions, and weaknesses in `GET /v1/auth/google/callback`. Missing, invalid, expired, or non-guest tokens are ignored and normal Apple/Google sign-in continues.
+
 All `/v1/decks`, `/v1/materials`, `/v1/sessions`, and `/v1/weaknesses` routes require `Authorization: Bearer <access_token>`. `GET /health` stays public.
+
+## Database
+
+If `DATABASE_URL` is unset, the API stores data in local SQLite at `backend/data/microlearn.db`. That keeps local development and pytest zero-config.
+
+Set `DATABASE_URL` to a PostgreSQL URI to persist users, decks, cards, sessions, answers, and weaknesses. The backend uses `psycopg` v3. Non-localhost URLs get `sslmode=require` unless the URI already sets `sslmode`. Connections pass `prepare_threshold=None` so prepared statements are never used.
+
+Render free web services are IPv4-only. Supabase direct database hosts are IPv6, so use an IPv4 pooler URI:
+
+| Mode | Port | When to use |
+| --- | --- | --- |
+| Transaction pooler | `6543` | Recommended for Render. Compatible with PgBouncer transaction pooling because this API disables prepared statements. |
+| Session pooler | `5432` | Use when you want session-level pooler behavior. Also IPv4-compatible. |
+
+Example Transaction pooler URI:
+
+```bash
+export DATABASE_URL='postgresql://postgres.[PROJECT-REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:6543/postgres'
+```
+
+Example Session pooler URI:
+
+```bash
+export DATABASE_URL='postgresql://postgres.[PROJECT-REF]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:5432/postgres'
+```
+
+Copy the pooler host, user, and password from the Supabase dashboard (**Connect** → **Pooler**). Do not commit `DATABASE_URL`. On Render, set it as a secret environment variable (`sync: false` in `render.yaml`).
 
 ## Tests
 

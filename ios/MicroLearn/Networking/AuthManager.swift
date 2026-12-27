@@ -164,8 +164,9 @@ final class AuthManager: NSObject, ObservableObject {
 
     private func performGoogleSignIn() async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
+            let guestToken = currentUser?.provider == .guest ? KeychainStore.readAccessToken() : nil
             let session = ASWebAuthenticationSession(
-                url: api.googleStartURL(),
+                url: api.googleStartURL(guestToken: guestToken),
                 callbackURLScheme: "microlearn"
             ) { callbackURL, error in
                 if let error {
