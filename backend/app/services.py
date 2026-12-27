@@ -11,6 +11,7 @@ from app.config import Settings
 from app.database import Database
 from app.extraction import ExtractionError, extract_pasted_text, extract_text
 from app.generators.factory import get_generator
+from app.revision import select_daily_mix_cards
 from app.schemas import (
     AnswerRequest,
     AnswerResponse,
@@ -19,6 +20,7 @@ from app.schemas import (
     CreateSessionRequest,
     ExerciseCard,
     FillBlankCard,
+    GuessAnswerRequest,
     MCQCard,
     MissedCardItem,
     MissedItem,
@@ -30,6 +32,7 @@ from app.schemas import (
     WeaknessSessionRequest,
     WeakTopicSummary,
 )
+from app.spaced import DAILY_MIX_LIMIT, normalize_topic
 from app.titles import sanitize_generated_title, sanitize_topic
 
 ALLOWED_EXTENSIONS = {".pdf": "pdf", ".txt": "txt", ".png": "png"}
@@ -102,10 +105,18 @@ def process_deck(db: Database, settings: Settings, deck_id: str, pasted_text: st
         db.mark_deck_failed(deck_id, str(exc))
 
 
-def create_session(db: Database, settings: Settings, body: CreateSessionRequest, user_id: str) -> SessionOut:
+def create_session(
+    db: Database,
+    settings: Settings,
+    body: CreateSessionRequest,
+    user_id: str,
+    now: datetime | None = None,
+) -> SessionOut:
     retry_id = body.retry_missed_from_session_id
     deck_id = body.deck_id
     card_count = body.card_count or settings.default_session_cards
+    instant = now or datetime.now(UTC)
+    topic = normalize_topic(body.topic) if body.topic and body.topic.strip() else None
 
     if retry_id:
         previous = db.get_session(retry_id, user_id=user_id)
@@ -117,20 +128,57 @@ def create_session(db: Database, settings: Settings, body: CreateSessionRequest,
         selected = missed[:card_count]
         deck_title = previous["deck_title"]
         deck_id = previous["deck_id"]
+    elif body.mode == "daily_mix":
+        if deck_id:
+            deck = db.get_deck(deck_id, user_id=user_id, now=instant)
+            if deck is None:
+                raise HTTPException(status_code=404, detail="Deck not found")
+            if deck["status"] != "ready":
+                raise HTTPException(status_code=409, detail="Deck is not ready")
+        selected = select_daily_mix_cards(db, user_id, instant, limit=DAILY_MIX_LIMIT)
+        if deck_id:
+            deck_cards = [card for card in selected if str(card["deck_id"]) == deck_id]
+            if not deck_cards:
+                deck_cards = db.list_ready_cards(deck_id, user_id=user_id)[:DAILY_MIX_LIMIT]
+            selected = deck_cards
+        if topic:
+            selected = [card for card in selected if normalize_topic(str(card.get("topic"))) == topic]
+        if not selected:
+            raise HTTPException(status_code=400, detail="No cards available for a session")
+        deck_ids = {str(card["deck_id"]) for card in selected}
+        if len(deck_ids) == 1:
+            only = db.get_deck(next(iter(deck_ids)), user_id=user_id, now=instant)
+            deck_title = str(only["title"]) if only is not None else "Daily mix"
+            deck_id = next(iter(deck_ids))
+        else:
+            deck_title = "Daily mix"
+            deck_id = None
     else:
         if deck_id:
-            deck = db.get_deck(deck_id, user_id=user_id)
+            deck = db.get_deck(deck_id, user_id=user_id, now=instant)
             if deck is None:
                 raise HTTPException(status_code=404, detail="Deck not found")
             if deck["status"] != "ready":
                 raise HTTPException(status_code=409, detail="Deck is not ready")
             deck_title = deck["title"]
         else:
-            ready = [d for d in db.list_decks(user_id) if d["status"] == "ready"]
+            ready = [d for d in db.list_decks(user_id, now=instant) if d["status"] == "ready"]
             if not ready:
                 raise HTTPException(status_code=400, detail="No ready decks available")
             deck_title = ready[0]["title"] if len(ready) == 1 else "Mixed review"
-        selected = db.list_ready_cards(deck_id, user_id=user_id)[:card_count]
+        selected = db.list_ready_cards(deck_id, user_id=user_id)
+        if topic:
+            selected = [card for card in selected if normalize_topic(str(card.get("topic"))) == topic]
+            if deck_id is None and selected:
+                deck_ids = {str(card["deck_id"]) for card in selected}
+                if len(deck_ids) == 1:
+                    only = db.get_deck(next(iter(deck_ids)), user_id=user_id, now=instant)
+                    if only is not None:
+                        deck_id = str(only["id"])
+                        deck_title = str(only["title"])
+            if selected:
+                deck_title = f"{deck_title}: {topic}"
+        selected = selected[:card_count]
         if not selected:
             raise HTTPException(status_code=400, detail="No cards available for a session")
 
@@ -251,7 +299,13 @@ def format_user_answer(payload: dict[str, Any], answer: dict[str, Any] | None) -
     return str(rating or "")
 
 
-def grade_answer(db: Database, session_id: str, body: AnswerRequest, user_id: str) -> AnswerResponse:
+def grade_answer(
+    db: Database,
+    session_id: str,
+    body: AnswerRequest,
+    user_id: str,
+    now: datetime | None = None,
+) -> AnswerResponse:
     session = db.get_session(session_id, user_id=user_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -300,11 +354,41 @@ def grade_answer(db: Database, session_id: str, body: AnswerRequest, user_id: st
         deck_id=str(card["deck_id"]),
         your_answer=your_answer,
         user_id=user_id,
+        guessed=bool(body.guessed) and is_correct,
+        now=now,
     )
     return AnswerResponse(
         is_correct=is_correct,
         explanation=explanation,
         correct_answer=correct_answer,
+    )
+
+
+def mark_answer_guessed(
+    db: Database,
+    session_id: str,
+    card_id: str,
+    user_id: str,
+    body: GuessAnswerRequest | None = None,
+    now: datetime | None = None,
+) -> AnswerResponse:
+    session = db.get_session(session_id, user_id=user_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if card_id not in session["card_ids"]:
+        raise HTTPException(status_code=400, detail="Card is not part of this session")
+    answer = db.get_answer(session_id, card_id)
+    if answer is None:
+        raise HTTPException(status_code=404, detail="Answer not found")
+    if not int(answer.get("is_correct") or 0):
+        raise HTTPException(status_code=400, detail="Only correct answers can be marked as guesses")
+    guessed = True if body is None else bool(body.guessed)
+    if guessed:
+        db.mark_answer_guessed(session_id=session_id, card_id=card_id, now=now)
+    return AnswerResponse(
+        is_correct=True,
+        explanation=str(answer.get("explanation") or ""),
+        correct_answer=str(answer.get("correct_answer") or ""),
     )
 
 

@@ -33,7 +33,7 @@ private struct RootView: View {
     var body: some View {
         Group {
             if auth.showsHome {
-                HomeView()
+                MainTabView()
             } else if case .unauthenticated = auth.state {
                 AuthView()
             } else {

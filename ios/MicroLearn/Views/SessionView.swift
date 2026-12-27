@@ -12,6 +12,8 @@ struct SessionView: View {
     @State private var selectedOption: Int?
     @State private var fillAnswer = ""
     @State private var combo = 0
+    @State private var guessedMarked = false
+    @State private var guessConfirmation: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,6 +52,8 @@ struct SessionView: View {
             selectedOption = nil
             fillAnswer = ""
             errorMessage = nil
+            guessedMarked = false
+            guessConfirmation = nil
         }
     }
 
@@ -128,7 +132,8 @@ struct SessionView: View {
                 title: bannerTitle(for: feedback),
                 detail: feedback.explanation,
                 correctAnswer: showsCorrectAnswer ? feedback.correctAnswer : nil,
-                actionTitle: feedback.isCorrect ? "Continue" : "Got it"
+                actionTitle: feedback.isCorrect ? "Continue" : "Got it",
+                accessory: guessedAccessory(for: feedback)
             ) {
                 Task { await advance() }
             }
@@ -168,6 +173,56 @@ struct SessionView: View {
         switch currentCard {
         case .conceptCard: return false
         default: return true
+        }
+    }
+
+    private func guessedAccessory(for result: AnswerResponse) -> AnyView? {
+        guard result.isCorrect, showsGuessedPill else { return nil }
+        return AnyView(
+            VStack(alignment: .leading, spacing: 8) {
+                if let guessConfirmation {
+                    Text(guessConfirmation)
+                        .duoFont(14, weight: .semibold)
+                        .foregroundStyle(DuoTheme.featherGreenText)
+                } else {
+                    Button("I guessed") {
+                        Task { await markGuessed() }
+                    }
+                    .duoFont(13, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(DuoTheme.snow)
+                    .clipShape(Capsule())
+                    .overlay {
+                        Capsule().stroke(DuoTheme.featherGreen, lineWidth: 1.5)
+                    }
+                    .disabled(guessedMarked)
+                    .accessibilityIdentifier("session.guessedButton")
+                    .accessibilityLabel("I guessed")
+                }
+            }
+        )
+    }
+
+    private var showsGuessedPill: Bool {
+        guard !StarterDeck.isLocalSession(session.sessionId) else { return false }
+        switch currentCard {
+        case .mcq, .fillBlank: return true
+        case .conceptCard, .none: return false
+        }
+    }
+
+    private func markGuessed() async {
+        guard let card = currentCard, !guessedMarked else { return }
+        guessedMarked = true
+        do {
+            _ = try await model.api.markAnswerGuessed(sessionId: session.sessionId, cardId: card.id)
+            guessConfirmation = "Marked as guess — we'll review sooner"
+            Haptics.tap()
+        } catch {
+            guessedMarked = false
+            errorMessage = error.localizedDescription
         }
     }
 

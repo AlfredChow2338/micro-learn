@@ -22,9 +22,11 @@ def test_openapi_includes_v1_endpoints(client: TestClient) -> None:
         "/v1/materials",
         "/v1/sessions",
         "/v1/sessions/{session_id}/answers",
+        "/v1/sessions/{session_id}/answers/{card_id}/guess",
         "/v1/sessions/{session_id}/complete",
         "/v1/sessions/weaknesses",
         "/v1/weaknesses",
+        "/v1/revision/concepts",
         "/v1/stats",
         "/v1/events",
         "/v1/auth/apple",
@@ -46,6 +48,8 @@ def test_openapi_includes_v1_endpoints(client: TestClient) -> None:
         "TopicBreakdownItem",
         "StatsResponse",
         "AnalyticsEventsResponse",
+        "RevisionConceptsResponse",
+        "RevisionConceptOut",
     ]:
         assert name in components
 

@@ -197,17 +197,36 @@ final class APIClient: @unchecked Sendable {
         )
     }
 
-    func createSession(deckId: String? = nil, retryMissedFromSessionId: String? = nil, cardCount: Int = 5) async throws -> SessionPayload {
+    func createSession(
+        deckId: String? = nil,
+        retryMissedFromSessionId: String? = nil,
+        cardCount: Int = 5,
+        topic: String? = nil,
+        mode: String? = nil
+    ) async throws -> SessionPayload {
         let body = CreateSessionRequest(
             deckId: deckId,
             retryMissedFromSessionId: retryMissedFromSessionId,
-            cardCount: cardCount
+            cardCount: cardCount,
+            topic: topic,
+            mode: mode
         )
         return try await post("/v1/sessions", body: body)
     }
 
     func submitAnswer(sessionId: String, answer: AnswerRequest) async throws -> AnswerResponse {
         try await post("/v1/sessions/\(sessionId)/answers", body: answer)
+    }
+
+    func markAnswerGuessed(sessionId: String, cardId: String) async throws -> AnswerResponse {
+        try await patch(
+            "/v1/sessions/\(sessionId)/answers/\(cardId)/guess",
+            body: GuessAnswerRequest(guessed: true)
+        )
+    }
+
+    func fetchRevisionConcepts() async throws -> RevisionConceptsResponse {
+        try await get("/v1/revision/concepts")
     }
 
     func completeSession(sessionId: String) async throws -> SessionCompleteResponse {
@@ -288,6 +307,17 @@ final class APIClient: @unchecked Sendable {
                 bearerToken: bearerToken
             )
         )
+    }
+
+    private func patch<T: Decodable, Body: Encodable>(
+        _ path: String,
+        body: Body,
+        timeout: TimeInterval = 60
+    ) async throws -> T {
+        var request = try makeRequest(path: path, method: "PATCH", authenticated: true, timeout: timeout)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        return try await send(request, clearsSessionOnUnauthorized: true)
     }
 
     private func delete(_ path: String) async throws {

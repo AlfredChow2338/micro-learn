@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -20,6 +20,16 @@ from app.db import (
     normalize_database_url,
     postgres_connect_kwargs,
     split_sql_script,
+)
+from app.spaced import (
+    ReviewUpdate,
+    apply_review,
+    downgrade_correct_to_guess,
+    interval_for_streak,
+    is_due,
+    isoformat_utc,
+    parse_utc,
+    review_state_from_row,
 )
 
 _lock = threading.RLock()
@@ -60,6 +70,15 @@ CREATE TABLE IF NOT EXISTS cards (
     times_seen INTEGER NOT NULL DEFAULT 0,
     times_correct INTEGER NOT NULL DEFAULT 0,
     last_seen_at TEXT,
+    stability_days REAL NOT NULL DEFAULT 1.0,
+    interval_days INTEGER NOT NULL DEFAULT 0,
+    next_review_at TEXT,
+    last_reviewed_at TEXT,
+    consecutive_correct INTEGER NOT NULL DEFAULT 0,
+    last_correct_session_id TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    correct_count INTEGER NOT NULL DEFAULT 0,
+    miss_count INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (deck_id) REFERENCES decks(id)
 );
 
@@ -84,6 +103,7 @@ CREATE TABLE IF NOT EXISTS session_answers (
     explanation TEXT NOT NULL,
     correct_answer TEXT NOT NULL,
     answered_at TEXT NOT NULL,
+    guessed INTEGER NOT NULL DEFAULT 0,
     UNIQUE (session_id, card_id),
     FOREIGN KEY (session_id) REFERENCES sessions(id),
     FOREIGN KEY (card_id) REFERENCES cards(id)
@@ -98,6 +118,12 @@ CREATE TABLE IF NOT EXISTS weaknesses (
     resolved INTEGER NOT NULL DEFAULT 0,
     resolved_at TEXT,
     user_id TEXT,
+    stability_days REAL NOT NULL DEFAULT 1.0,
+    interval_days INTEGER NOT NULL DEFAULT 0,
+    next_review_at TEXT,
+    last_reviewed_at TEXT,
+    consecutive_correct INTEGER NOT NULL DEFAULT 0,
+    last_correct_session_id TEXT,
     FOREIGN KEY (card_id) REFERENCES cards(id),
     FOREIGN KEY (deck_id) REFERENCES decks(id)
 );
@@ -123,8 +149,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_completed ON sessions(user_id, comp
 DECK_SELECT = """
 SELECT
     d.*,
-    (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) AS card_count,
-    (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id AND c.due = 1) AS due_count
+    (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) AS card_count
 FROM decks d
 """
 
@@ -219,6 +244,54 @@ def _table_columns(conn: CompatConnection, table: str) -> set[str]:
     return {str(_row_mapping(row)["column_name"]) for row in rows}
 
 
+SR_CARD_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("stability_days", "stability_days REAL NOT NULL DEFAULT 1.0", "stability_days REAL NOT NULL DEFAULT 1.0"),
+    ("interval_days", "interval_days INTEGER NOT NULL DEFAULT 0", "interval_days INTEGER NOT NULL DEFAULT 0"),
+    ("next_review_at", "next_review_at TEXT", "next_review_at TEXT"),
+    ("last_reviewed_at", "last_reviewed_at TEXT", "last_reviewed_at TEXT"),
+    (
+        "consecutive_correct",
+        "consecutive_correct INTEGER NOT NULL DEFAULT 0",
+        "consecutive_correct INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("last_correct_session_id", "last_correct_session_id TEXT", "last_correct_session_id TEXT"),
+    ("attempts", "attempts INTEGER NOT NULL DEFAULT 0", "attempts INTEGER NOT NULL DEFAULT 0"),
+    ("correct_count", "correct_count INTEGER NOT NULL DEFAULT 0", "correct_count INTEGER NOT NULL DEFAULT 0"),
+    ("miss_count", "miss_count INTEGER NOT NULL DEFAULT 0", "miss_count INTEGER NOT NULL DEFAULT 0"),
+)
+
+SR_WEAKNESS_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("stability_days", "stability_days REAL NOT NULL DEFAULT 1.0", "stability_days REAL NOT NULL DEFAULT 1.0"),
+    ("interval_days", "interval_days INTEGER NOT NULL DEFAULT 0", "interval_days INTEGER NOT NULL DEFAULT 0"),
+    ("next_review_at", "next_review_at TEXT", "next_review_at TEXT"),
+    ("last_reviewed_at", "last_reviewed_at TEXT", "last_reviewed_at TEXT"),
+    (
+        "consecutive_correct",
+        "consecutive_correct INTEGER NOT NULL DEFAULT 0",
+        "consecutive_correct INTEGER NOT NULL DEFAULT 0",
+    ),
+    ("last_correct_session_id", "last_correct_session_id TEXT", "last_correct_session_id TEXT"),
+)
+
+
+def _add_column_if_missing(
+    conn: CompatConnection,
+    table: str,
+    column: str,
+    sqlite_ddl: str,
+    postgres_ddl: str,
+) -> None:
+    if not _table_exists(conn, table):
+        return
+    if column in _table_columns(conn, table):
+        return
+    if conn.dialect == "postgres":
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {postgres_ddl}")
+        return
+    # SQLite migrations follow the existing PRAGMA table_info style.
+    conn.execute(f"ALTER TABLE {table} ADD COLUMN {sqlite_ddl}")
+
+
 def _table_exists(conn: CompatConnection, table: str) -> bool:
     if conn.dialect == "sqlite":
         row = conn.execute(
@@ -279,6 +352,7 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_users_provider ON users(provider, provider_sub);
                 CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, created_at);
                 CREATE INDEX IF NOT EXISTS idx_sessions_user_completed ON sessions(user_id, completed_at);
+                CREATE INDEX IF NOT EXISTS idx_cards_next_review ON cards(next_review_at);
                 """
             )
             conn.commit()
@@ -347,6 +421,156 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_sessions_user_completed ON sessions(user_id, completed_at);
             """
         )
+        self._migrate_spaced_repetition(conn)
+
+    def _migrate_spaced_repetition(self, conn: CompatConnection) -> None:
+        for column, sqlite_ddl, postgres_ddl in SR_CARD_COLUMNS:
+            _add_column_if_missing(conn, "cards", column, sqlite_ddl, postgres_ddl)
+        for column, sqlite_ddl, postgres_ddl in SR_WEAKNESS_COLUMNS:
+            _add_column_if_missing(conn, "weaknesses", column, sqlite_ddl, postgres_ddl)
+        _add_column_if_missing(
+            conn,
+            "session_answers",
+            "guessed",
+            "guessed INTEGER NOT NULL DEFAULT 0",
+            "guessed INTEGER NOT NULL DEFAULT 0",
+        )
+        if _table_exists(conn, "cards"):
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_cards_next_review ON cards(next_review_at)
+                """
+            )
+            self._backfill_spaced_repetition(conn)
+
+    def _backfill_spaced_repetition(self, conn: CompatConnection) -> None:
+        if not _table_exists(conn, "cards"):
+            return
+        card_columns = _table_columns(conn, "cards")
+        if "attempts" not in card_columns:
+            return
+        answers_exist = _table_exists(conn, "session_answers")
+        weaknesses_exist = _table_exists(conn, "weaknesses")
+        rows = conn.execute("SELECT * FROM cards").fetchall()
+        for raw in rows:
+            card = _row_mapping(raw)
+            card_id = str(card["id"])
+            attempts = int(card.get("attempts") or 0)
+            times_seen = int(card.get("times_seen") or 0)
+            if attempts > 0:
+                continue
+            answer_attempts = 0
+            answer_correct = 0
+            answer_misses = 0
+            last_correct_session_id = None
+            consecutive = 0
+            last_reviewed = card.get("last_seen_at")
+            last_was_correct: bool | None = None
+            if answers_exist:
+                answer_rows = conn.execute(
+                    """
+                    SELECT session_id, is_correct, answered_at
+                    FROM session_answers
+                    WHERE card_id = ?
+                    ORDER BY answered_at ASC
+                    """,
+                    (card_id,),
+                ).fetchall()
+                for answer_raw in answer_rows:
+                    answer = _row_mapping(answer_raw)
+                    answer_attempts += 1
+                    last_reviewed = answer.get("answered_at") or last_reviewed
+                    if int(answer.get("is_correct") or 0):
+                        answer_correct += 1
+                        consecutive += 1
+                        last_correct_session_id = str(answer["session_id"])
+                        last_was_correct = True
+                    else:
+                        answer_misses += 1
+                        consecutive = 0
+                        last_was_correct = False
+            weakness_misses = 0
+            unresolved = False
+            if weaknesses_exist:
+                weakness_row = conn.execute(
+                    "SELECT miss_count, resolved, last_missed_at FROM weaknesses WHERE card_id = ?",
+                    (card_id,),
+                ).fetchone()
+                if weakness_row is not None:
+                    weakness = _row_mapping(weakness_row)
+                    weakness_misses = int(weakness.get("miss_count") or 0)
+                    unresolved = int(weakness.get("resolved") or 0) == 0
+                    last_reviewed = last_reviewed or weakness.get("last_missed_at")
+            attempts = max(times_seen, answer_attempts)
+            correct_count = max(int(card.get("times_correct") or 0), answer_correct)
+            miss_count = max(weakness_misses, answer_misses, max(0, attempts - correct_count))
+            if attempts <= 0 and not unresolved:
+                continue
+            due_flag = int(card.get("due") or 0) == 1
+            interval_days = 0
+            stability_days = 1.0
+            next_review_at = card.get("next_review_at")
+            if last_was_correct is False or unresolved or due_flag:
+                interval_days = 0
+                stability_days = 1.0
+                next_review_at = last_reviewed or isoformat_utc(utcnow())
+                consecutive = 0 if last_was_correct is False or unresolved else consecutive
+            elif last_was_correct is True:
+                interval_days = interval_for_streak(max(consecutive, 1))
+                stability_days = float(interval_days)
+                reviewed = parse_utc(str(last_reviewed) if last_reviewed else None) or utcnow()
+                next_review_at = isoformat_utc(reviewed + timedelta(days=interval_days))
+            conn.execute(
+                """
+                UPDATE cards
+                SET attempts = ?,
+                    correct_count = ?,
+                    miss_count = ?,
+                    consecutive_correct = ?,
+                    last_correct_session_id = ?,
+                    last_reviewed_at = COALESCE(last_reviewed_at, ?),
+                    interval_days = ?,
+                    stability_days = ?,
+                    next_review_at = COALESCE(next_review_at, ?),
+                    due = ?
+                WHERE id = ?
+                """,
+                (
+                    attempts,
+                    correct_count,
+                    miss_count,
+                    consecutive,
+                    last_correct_session_id,
+                    last_reviewed,
+                    interval_days,
+                    stability_days,
+                    next_review_at,
+                    1 if (due_flag or unresolved or last_was_correct is False) else 0,
+                    card_id,
+                ),
+            )
+            if weaknesses_exist:
+                conn.execute(
+                    """
+                    UPDATE weaknesses
+                    SET stability_days = ?,
+                        interval_days = ?,
+                        next_review_at = ?,
+                        last_reviewed_at = COALESCE(last_reviewed_at, ?),
+                        consecutive_correct = ?,
+                        last_correct_session_id = ?
+                    WHERE card_id = ?
+                    """,
+                    (
+                        stability_days,
+                        interval_days,
+                        next_review_at,
+                        last_reviewed,
+                        consecutive,
+                        last_correct_session_id,
+                        card_id,
+                    ),
+                )
 
     @contextmanager
     def cursor(self) -> Iterator[CompatCursor]:
@@ -585,7 +809,9 @@ class Database:
         assert deck is not None
         return deck
 
-    def get_deck(self, deck_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+    def get_deck(
+        self, deck_id: str, user_id: str | None = None, now: datetime | None = None
+    ) -> dict[str, Any] | None:
         query = DECK_SELECT + " WHERE d.id = ?"
         params: tuple[Any, ...] = (deck_id,)
         if user_id is not None:
@@ -596,15 +822,16 @@ class Database:
             row = cur.fetchone()
         if row is None:
             return None
-        return self._deck_out(dict(row))
+        return self._deck_out(dict(row), now=now)
 
-    def list_decks(self, user_id: str) -> list[dict[str, Any]]:
+    def list_decks(self, user_id: str, now: datetime | None = None) -> list[dict[str, Any]]:
         with self.cursor() as cur:
             cur.execute(DECK_SELECT + " WHERE d.user_id = ? ORDER BY d.created_at DESC", (user_id,))
             rows = [dict(r) for r in cur.fetchall()]
-        return [self._deck_out(row) for row in rows]
+        return [self._deck_out(row, now=now) for row in rows]
 
-    def _deck_out(self, row: dict[str, Any]) -> dict[str, Any]:
+    def _deck_out(self, row: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+        instant = now or utcnow()
         return {
             "id": row["id"],
             "title": row["title"],
@@ -612,7 +839,7 @@ class Database:
             "source_type": row["source_type"],
             "status": row["status"],
             "card_count": int(row["card_count"]),
-            "due_count": int(row["due_count"]),
+            "due_count": self.count_due_cards_for_deck(str(row["id"]), instant),
             "created_at": row["created_at"],
             "error_message": row["error_message"],
             "stored_path": row["stored_path"],
@@ -767,66 +994,117 @@ class Database:
         deck_id: str,
         your_answer: str,
         user_id: str,
+        guessed: bool = False,
+        now: datetime | None = None,
     ) -> None:
-        now = iso()
+        instant = now or utcnow()
+        now_iso = isoformat_utc(instant)
         with self.cursor() as cur:
+            cur.execute("SELECT * FROM cards WHERE id = ?", (card_id,))
+            card_row = cur.fetchone()
+            if card_row is None:
+                return
+            card = dict(card_row)
+            state = review_state_from_row(card)
+            cur.execute(
+                "SELECT resolved FROM weaknesses WHERE card_id = ?",
+                (card_id,),
+            )
+            weakness_row = cur.fetchone()
+            has_open_weakness = weakness_row is not None and int(dict(weakness_row).get("resolved") or 0) == 0
+            stored_answer = dict(answer)
+            stored_answer["sr_before"] = {
+                "consecutive_correct": state.consecutive_correct,
+                "last_correct_session_id": state.last_correct_session_id,
+                "interval_days": state.interval_days,
+                "stability_days": state.stability_days,
+                "next_review_at": isoformat_utc(state.next_review_at) if state.next_review_at else None,
+            }
+            update = apply_review(
+                state,
+                is_correct=is_correct,
+                guessed=guessed and is_correct,
+                session_id=session_id,
+                now=instant,
+                has_open_weakness=has_open_weakness,
+            )
             cur.execute(
                 """
                 INSERT INTO session_answers (
                     id, session_id, card_id, is_correct, answer_json,
-                    explanation, correct_answer, answered_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    explanation, correct_answer, answered_at, guessed
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_id(),
                     session_id,
                     card_id,
                     1 if is_correct else 0,
-                    json.dumps(answer),
+                    json.dumps(stored_answer),
                     explanation,
                     correct_answer,
-                    now,
+                    now_iso,
+                    1 if guessed and is_correct else 0,
                 ),
             )
+            self._write_review_update(cur, card_id, update, now_iso, is_correct=is_correct)
             if is_correct:
-                cur.execute(
-                    """
-                    UPDATE cards
-                    SET due = 0,
-                        priority = CASE WHEN priority - 20 < 0 THEN 0 ELSE priority - 20 END,
-                        times_seen = times_seen + 1,
-                        times_correct = times_correct + 1,
-                        last_seen_at = ?
-                    WHERE id = ?
-                    """,
-                    (now, card_id),
-                )
-                cur.execute(
-                    """
-                    UPDATE weaknesses
-                    SET resolved = 1, resolved_at = ?
-                    WHERE card_id = ? AND resolved = 0
-                    """,
-                    (now, card_id),
-                )
+                if update.clears_weakness:
+                    cur.execute(
+                        """
+                        UPDATE weaknesses
+                        SET resolved = 1,
+                            resolved_at = ?,
+                            stability_days = ?,
+                            interval_days = ?,
+                            next_review_at = ?,
+                            last_reviewed_at = ?,
+                            consecutive_correct = ?,
+                            last_correct_session_id = ?
+                        WHERE card_id = ? AND resolved = 0
+                        """,
+                        (
+                            now_iso,
+                            update.stability_days,
+                            update.interval_days,
+                            isoformat_utc(update.next_review_at),
+                            now_iso,
+                            update.consecutive_correct,
+                            update.last_correct_session_id,
+                            card_id,
+                        ),
+                    )
+                elif has_open_weakness:
+                    cur.execute(
+                        """
+                        UPDATE weaknesses
+                        SET stability_days = ?,
+                            interval_days = ?,
+                            next_review_at = ?,
+                            last_reviewed_at = ?,
+                            consecutive_correct = ?,
+                            last_correct_session_id = ?
+                        WHERE card_id = ? AND resolved = 0
+                        """,
+                        (
+                            update.stability_days,
+                            update.interval_days,
+                            isoformat_utc(update.next_review_at),
+                            now_iso,
+                            update.consecutive_correct,
+                            update.last_correct_session_id,
+                            card_id,
+                        ),
+                    )
             else:
-                cur.execute(
-                    """
-                    UPDATE cards
-                    SET due = 1,
-                        priority = priority + 30,
-                        times_seen = times_seen + 1,
-                        last_seen_at = ?
-                    WHERE id = ?
-                    """,
-                    (now, card_id),
-                )
                 cur.execute(
                     """
                     INSERT INTO weaknesses (
                         card_id, deck_id, miss_count, last_wrong_answer,
-                        last_missed_at, resolved, resolved_at, user_id
-                    ) VALUES (?, ?, 1, ?, ?, 0, NULL, ?)
+                        last_missed_at, resolved, resolved_at, user_id,
+                        stability_days, interval_days, next_review_at,
+                        last_reviewed_at, consecutive_correct, last_correct_session_id
+                    ) VALUES (?, ?, 1, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(card_id) DO UPDATE SET
                         miss_count = miss_count + 1,
                         last_wrong_answer = excluded.last_wrong_answer,
@@ -834,10 +1112,203 @@ class Database:
                         resolved = 0,
                         resolved_at = NULL,
                         deck_id = excluded.deck_id,
-                        user_id = excluded.user_id
+                        user_id = excluded.user_id,
+                        stability_days = excluded.stability_days,
+                        interval_days = excluded.interval_days,
+                        next_review_at = excluded.next_review_at,
+                        last_reviewed_at = excluded.last_reviewed_at,
+                        consecutive_correct = excluded.consecutive_correct,
+                        last_correct_session_id = excluded.last_correct_session_id
                     """,
-                    (card_id, deck_id, your_answer, now, user_id),
+                    (
+                        card_id,
+                        deck_id,
+                        your_answer,
+                        now_iso,
+                        user_id,
+                        update.stability_days,
+                        update.interval_days,
+                        isoformat_utc(update.next_review_at),
+                        now_iso,
+                        update.consecutive_correct,
+                        update.last_correct_session_id,
+                    ),
                 )
+
+    def _write_review_update(
+        self,
+        cur: CompatCursor,
+        card_id: str,
+        update: ReviewUpdate,
+        now_iso: str,
+        *,
+        is_correct: bool,
+    ) -> None:
+        if is_correct:
+            cur.execute(
+                """
+                UPDATE cards
+                SET due = ?,
+                    priority = CASE WHEN priority - 20 < 0 THEN 0 ELSE priority - 20 END,
+                    times_seen = times_seen + 1,
+                    times_correct = times_correct + 1,
+                    last_seen_at = ?,
+                    stability_days = ?,
+                    interval_days = ?,
+                    next_review_at = ?,
+                    last_reviewed_at = ?,
+                    consecutive_correct = ?,
+                    last_correct_session_id = ?,
+                    attempts = ?,
+                    correct_count = ?,
+                    miss_count = ?
+                WHERE id = ?
+                """,
+                (
+                    1 if update.due else 0,
+                    now_iso,
+                    update.stability_days,
+                    update.interval_days,
+                    isoformat_utc(update.next_review_at),
+                    now_iso,
+                    update.consecutive_correct,
+                    update.last_correct_session_id,
+                    update.attempts,
+                    update.correct_count,
+                    update.miss_count,
+                    card_id,
+                ),
+            )
+            return
+        cur.execute(
+            """
+            UPDATE cards
+            SET due = 1,
+                priority = priority + 30,
+                times_seen = times_seen + 1,
+                last_seen_at = ?,
+                stability_days = ?,
+                interval_days = ?,
+                next_review_at = ?,
+                last_reviewed_at = ?,
+                consecutive_correct = ?,
+                last_correct_session_id = ?,
+                attempts = ?,
+                correct_count = ?,
+                miss_count = ?
+            WHERE id = ?
+            """,
+            (
+                now_iso,
+                update.stability_days,
+                update.interval_days,
+                isoformat_utc(update.next_review_at),
+                now_iso,
+                update.consecutive_correct,
+                update.last_correct_session_id,
+                update.attempts,
+                update.correct_count,
+                update.miss_count,
+                card_id,
+            ),
+        )
+
+    def mark_answer_guessed(
+        self,
+        *,
+        session_id: str,
+        card_id: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        instant = now or utcnow()
+        now_iso = isoformat_utc(instant)
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                SELECT * FROM session_answers
+                WHERE session_id = ? AND card_id = ?
+                """,
+                (session_id, card_id),
+            )
+            answer_row = cur.fetchone()
+            if answer_row is None:
+                return None
+            answer = dict(answer_row)
+            if not int(answer.get("is_correct") or 0):
+                return answer
+            if int(answer.get("guessed") or 0):
+                return answer
+            cur.execute("SELECT * FROM cards WHERE id = ?", (card_id,))
+            card_row = cur.fetchone()
+            if card_row is None:
+                return answer
+            card = dict(card_row)
+            state = review_state_from_row(card)
+            raw_answer = answer.get("answer_json")
+            parsed: dict[str, Any] = json.loads(raw_answer) if isinstance(raw_answer, str) else {}
+            before_raw = parsed.get("sr_before")
+            before: dict[str, Any] = before_raw if isinstance(before_raw, dict) else {}
+            previous_consecutive = int(before.get("consecutive_correct") or 0)
+            previous_session = before.get("last_correct_session_id")
+            previous_session_id = str(previous_session) if previous_session else None
+            update = downgrade_correct_to_guess(
+                state,
+                session_id=session_id,
+                now=instant,
+                previous_consecutive=previous_consecutive,
+                previous_last_correct_session_id=previous_session_id,
+            )
+            cur.execute(
+                "UPDATE session_answers SET guessed = 1 WHERE session_id = ? AND card_id = ?",
+                (session_id, card_id),
+            )
+            cur.execute(
+                """
+                UPDATE cards
+                SET due = 0,
+                    stability_days = ?,
+                    interval_days = ?,
+                    next_review_at = ?,
+                    last_reviewed_at = ?,
+                    consecutive_correct = ?,
+                    last_correct_session_id = ?
+                WHERE id = ?
+                """,
+                (
+                    update.stability_days,
+                    update.interval_days,
+                    isoformat_utc(update.next_review_at),
+                    now_iso,
+                    update.consecutive_correct,
+                    update.last_correct_session_id,
+                    card_id,
+                ),
+            )
+            cur.execute(
+                """
+                UPDATE weaknesses
+                SET resolved = 0,
+                    resolved_at = NULL,
+                    stability_days = ?,
+                    interval_days = ?,
+                    next_review_at = ?,
+                    last_reviewed_at = ?,
+                    consecutive_correct = ?,
+                    last_correct_session_id = ?
+                WHERE card_id = ?
+                """,
+                (
+                    update.stability_days,
+                    update.interval_days,
+                    isoformat_utc(update.next_review_at),
+                    now_iso,
+                    update.consecutive_correct,
+                    update.last_correct_session_id,
+                    card_id,
+                ),
+            )
+            answer["guessed"] = 1
+            return answer
 
     def get_answer(self, session_id: str, card_id: str) -> dict[str, Any] | None:
         with self.cursor() as cur:
@@ -964,21 +1435,77 @@ class Database:
                 timestamps.append(str(value))
         return timestamps
 
-    def count_due_cards(self, user_id: str) -> int:
+    def count_due_cards(self, user_id: str, now: datetime | None = None) -> int:
+        instant = now or utcnow()
+        cards = self.list_ready_cards(user_id=user_id)
+        open_weaknesses = {
+            str(item["card_id"]) for item in self.list_unresolved_weaknesses(user_id=user_id)
+        }
+        due = 0
+        for card in cards:
+            state = review_state_from_row(card)
+            if is_due(
+                next_review_at=state.next_review_at,
+                now=instant,
+                unresolved_weakness=str(card["id"]) in open_weaknesses,
+                attempts=state.attempts,
+            ):
+                due += 1
+        return due
+
+    def count_due_cards_for_deck(self, deck_id: str, now: datetime | None = None) -> int:
+        instant = now or utcnow()
+        cards = self.list_ready_cards(deck_id=deck_id)
+        due = 0
         with self.cursor() as cur:
             cur.execute(
-                """
-                SELECT COUNT(*) AS due_count
-                FROM cards c
-                JOIN decks d ON d.id = c.deck_id
-                WHERE d.user_id = ? AND d.status = 'ready' AND c.due = 1
-                """,
-                (user_id,),
+                "SELECT card_id FROM weaknesses WHERE deck_id = ? AND resolved = 0",
+                (deck_id,),
             )
-            row = cur.fetchone()
-        if row is None:
-            return 0
-        return int(_row_mapping(row)["due_count"])
+            open_ids = {str(_row_mapping(row)["card_id"]) for row in cur.fetchall()}
+        for card in cards:
+            state = review_state_from_row(card)
+            if is_due(
+                next_review_at=state.next_review_at,
+                now=instant,
+                unresolved_weakness=str(card["id"]) in open_ids,
+                attempts=state.attempts,
+            ):
+                due += 1
+        return due
+
+    def list_answers_for_cards(self, card_ids: list[str]) -> list[dict[str, Any]]:
+        if not card_ids:
+            return []
+        placeholders = ",".join("?" for _ in card_ids)
+        with self.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT * FROM session_answers
+                WHERE card_id IN ({placeholders})
+                ORDER BY answered_at ASC
+                """,
+                tuple(card_ids),
+            )
+            return [dict(row) for row in cur.fetchall()]
+
+    def list_ready_cards_with_decks(self, user_id: str) -> list[dict[str, Any]]:
+        query = """
+            SELECT c.*, d.title AS deck_title, d.user_id AS deck_user_id
+            FROM cards c
+            JOIN decks d ON d.id = c.deck_id
+            WHERE d.status = 'ready' AND d.user_id = ?
+            ORDER BY d.created_at DESC, c.topic ASC, c.id ASC
+        """
+        with self.cursor() as cur:
+            cur.execute(query, (user_id,))
+            rows = [dict(r) for r in cur.fetchall()]
+        cards: list[dict[str, Any]] = []
+        for row in rows:
+            card = self._card_out(row)
+            card["deck_title"] = row.get("deck_title")
+            cards.append(card)
+        return cards
 
     def insert_events(self, user_id: str, events: list[dict[str, Any]]) -> tuple[int, int]:
         accepted = 0

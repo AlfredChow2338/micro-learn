@@ -12,6 +12,8 @@ SourceType = Literal["pdf", "txt", "png"]
 CardType = Literal["mcq", "fill_blank", "concept_card"]
 SelfRating = Literal["got_it", "review_again"]
 AuthProvider = Literal["apple", "google", "guest"]
+SessionMode = Literal["daily_mix"]
+MasteryTier = Literal["shaky", "building", "strong"]
 
 
 class AnalyticsEventName(StrEnum):
@@ -109,6 +111,8 @@ class CreateSessionRequest(BaseModel):
     deck_id: str | None = None
     retry_missed_from_session_id: str | None = None
     card_count: int = Field(default=5, ge=1, le=20)
+    topic: str | None = None
+    mode: SessionMode | None = None
 
 
 class SessionOut(BaseModel):
@@ -122,6 +126,11 @@ class AnswerRequest(BaseModel):
     selected_option_index: int | None = Field(default=None, ge=0, le=3)
     filled_text: str | None = None
     self_rating: SelfRating | None = None
+    guessed: bool = False
+
+
+class GuessAnswerRequest(BaseModel):
+    guessed: bool = True
 
 
 class AnswerResponse(BaseModel):
@@ -241,6 +250,34 @@ class StatsResponse(BaseModel):
     daily_goal: int
     daily_goal_met: bool
     due_count: int
+
+
+class RevisionConceptOut(BaseModel):
+    concept_id: str
+    concept_name: str
+    summary: str
+    mastery_score: int = Field(ge=0, le=100)
+    tier: MasteryTier
+    is_new: bool
+    due_now: bool
+    miss_count: int
+    attempts: int
+    next_review_at: datetime | None = None
+    card_ids: list[str]
+
+
+class RevisionDeckOut(BaseModel):
+    deck_id: str
+    deck_title: str
+    average_score: int = Field(ge=0, le=100)
+    due_count: int
+    concepts: list[RevisionConceptOut]
+
+
+class RevisionConceptsResponse(BaseModel):
+    total_due_count: int
+    total_shaky_count: int
+    decks: list[RevisionDeckOut]
 
 
 class AnalyticsEventIn(BaseModel):

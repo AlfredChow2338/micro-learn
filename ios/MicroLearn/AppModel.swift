@@ -7,6 +7,12 @@ final class AppModel {
     var decks: [Deck] = []
     var weaknesses: [WeaknessItem] = []
     var weakTopics: [WeakTopicSummary] = []
+    var revisionDecks: [RevisionDeck] = []
+    var revisionDueCount = 0
+    var revisionShakyCount = 0
+    var revisionFilter: RevisionFilter = .all
+    var selectedTab: AppTab = .home
+    var revealedConceptIds: Set<String> = []
     var isLoadingDecks = false
     var homeError: String?
     var showUpload = false
@@ -108,6 +114,7 @@ final class AppModel {
             }
         }
         await refreshWeaknesses()
+        await refreshRevision()
         await refreshStats()
         isLoadingDecks = false
     }
@@ -124,6 +131,28 @@ final class AppModel {
         }
     }
 
+    var revisionBadgeCount: Int {
+        max(revisionShakyCount, revisionDueCount)
+    }
+
+    var hasRemoteReadyDeck: Bool {
+        decks.contains { $0.status == .ready && $0.cardCount > 0 }
+    }
+
+    @MainActor
+    func refreshRevision() async {
+        do {
+            let response = try await api.fetchRevisionConcepts()
+            revisionDecks = response.decks
+            revisionDueCount = response.totalDueCount
+            revisionShakyCount = response.totalShakyCount
+        } catch {
+            if decks.isEmpty {
+                return
+            }
+        }
+    }
+
     @MainActor
     func refreshWeaknesses() async {
         do {
@@ -137,6 +166,52 @@ final class AppModel {
             if homeError == nil {
                 homeError = error.localizedDescription
             }
+        }
+    }
+
+    @MainActor
+    func startDailyMix() async {
+        isStartingSession = true
+        defer { isStartingSession = false }
+        snapshotHabitState()
+        if !hasRemoteReadyDeck {
+            startLocalStarterSession(shuffled: true)
+            return
+        }
+        do {
+            activeSession = try await api.createSession(cardCount: 6, mode: "daily_mix")
+            lastSessionDeckId = nil
+            lastSessionWasStarter = false
+            sessionSummary = nil
+            localSessionAnswers = [:]
+            localSessionStartedAt = nil
+            homeError = nil
+            analytics.track(.sessionStarted, sessionId: activeSession?.sessionId, properties: ["mode": "daily_mix"])
+        } catch {
+            startLocalStarterSession(shuffled: true)
+        }
+    }
+
+    @MainActor
+    func startConceptDrill(deckId: String, topic: String) async {
+        isStartingSession = true
+        defer { isStartingSession = false }
+        snapshotHabitState()
+        do {
+            activeSession = try await api.createSession(deckId: deckId, cardCount: 6, topic: topic)
+            lastSessionDeckId = deckId
+            lastSessionWasStarter = false
+            sessionSummary = nil
+            localSessionAnswers = [:]
+            localSessionStartedAt = nil
+            homeError = nil
+            analytics.track(
+                .sessionStarted,
+                sessionId: activeSession?.sessionId,
+                properties: ["mode": "concept_drill", "topic": topic]
+            )
+        } catch {
+            homeError = error.localizedDescription
         }
     }
 
@@ -286,7 +361,11 @@ final class AppModel {
         LocalHabitStore.recordCompletion(at: DateProvider.now)
         reminderManager.noteCompletedSession(isStarter: StarterDeck.isLocalSession(summary.sessionId))
         analytics.track(.sessionCompleted, sessionId: summary.sessionId)
-        Task { await refreshStats() }
+        Task {
+            await refreshStats()
+            await refreshRevision()
+            await refreshWeaknesses()
+        }
     }
 
     @MainActor
@@ -312,6 +391,12 @@ final class AppModel {
         decks = []
         weaknesses = []
         weakTopics = []
+        revisionDecks = []
+        revisionDueCount = 0
+        revisionShakyCount = 0
+        revisionFilter = .all
+        selectedTab = .home
+        revealedConceptIds = []
         homeError = nil
         showUpload = false
         showWeaknesses = false
@@ -412,4 +497,9 @@ final class AppModel {
 enum SaveProgressPrompt: Equatable {
     case firstSession
     case firstUpload
+}
+
+enum AppTab: Hashable {
+    case home
+    case revision
 }

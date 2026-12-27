@@ -22,7 +22,7 @@ def get_stats(
     now: datetime = clock.now()
     stats = compute_habit_stats(
         db.list_completed_session_timestamps(user.id),
-        due_count=db.count_due_cards(user.id),
+        due_count=db.count_due_cards(user.id, now=now),
         now=now,
         tz_name=tz_name,
         tz_offset_minutes=tz_offset_minutes,

@@ -1,3 +1,13 @@
-from app.routers import auth, decks, events, health, materials, sessions, stats, weaknesses
+from app.routers import auth, decks, events, health, materials, revision, sessions, stats, weaknesses
 
-__all__ = ["auth", "decks", "events", "health", "materials", "sessions", "stats", "weaknesses"]
+__all__ = [
+    "auth",
+    "decks",
+    "events",
+    "health",
+    "materials",
+    "revision",
+    "sessions",
+    "stats",
+    "weaknesses",
+]
