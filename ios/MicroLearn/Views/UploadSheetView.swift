@@ -129,7 +129,9 @@ struct UploadSheetView: View {
                 }
 
                 Button("Upload paste") {
-                    Task { await uploadPaste() }
+                    Task { @MainActor in
+                        await uploadPaste()
+                    }
                 }
                 .buttonStyle(DuoButtonStyle(kind: .primary))
                 .disabled(pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isUploading)
@@ -266,12 +268,11 @@ struct UploadSheetView: View {
         uploadProgress = 0.18
         defer { isUploading = false }
         do {
-            if auth.hasAccessToken {
+            try await withTimeout(seconds: 8) {
                 await auth.establishGuestSession()
-            } else {
-                try await withTimeout(seconds: 8) {
-                    await auth.establishGuestSession()
-                }
+            }
+            if !auth.hasAccessToken {
+                await auth.establishGuestSession()
             }
             if !auth.hasAccessToken {
                 throw APIClientError.transport(
