@@ -11,6 +11,10 @@ final class MicroLearnE2ETests: XCTestCase {
         XCTAssertTrue(app.buttons["home.startSession"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["home.deck.starter-deck-active-recall"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["home.uploadNotes"].exists)
+        XCTAssertTrue(app.otherElements["home.streakBadge"].waitForExistence(timeout: 4)
+            || app.staticTexts["home.streakBadge"].exists)
+        XCTAssertTrue(app.otherElements["home.dailyGoalRing"].exists || app.staticTexts["home.dailyGoalRing"].exists)
+        XCTAssertTrue(app.staticTexts["home.dueCountBadge"].exists || app.otherElements["home.dueCountBadge"].exists)
 
         app.buttons["home.settings"].tap()
         let signOut = app.buttons["settings.signOut"]
@@ -49,8 +53,8 @@ final class MicroLearnE2ETests: XCTestCase {
         app.textViews["upload.pasteEditor"].typeText(
             "Photosynthesis converts light energy into chemical energy in plants."
         )
-        XCTAssertTrue(app.buttons["upload.pasteSubmit"].waitForExistence(timeout: 2))
-        app.buttons["upload.pasteSubmit"].tap()
+        XCTAssertTrue(app.buttons["upload.submitButton"].waitForExistence(timeout: 2))
+        app.buttons["upload.submitButton"].tap()
 
         XCTAssertTrue(app.buttons["home.deck.uitest-uploaded"].waitForExistence(timeout: 8))
     }
@@ -74,14 +78,11 @@ final class MicroLearnE2ETests: XCTestCase {
         UITestApp.answerCurrentCard(app)
 
         XCTAssertTrue(app.staticTexts["summary.title"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["summary.done"].exists)
-        app.buttons["summary.done"].tap()
+        XCTAssertTrue(app.buttons["summary.nextRoundButton"].exists)
+        XCTAssertTrue(app.buttons["summary.doneButton"].exists)
+        app.buttons["summary.doneButton"].tap()
 
-        if app.staticTexts["auth.saveProgressTitle"].waitForExistence(timeout: 4) {
-            XCTAssertTrue(app.buttons["auth.apple"].exists)
-            XCTAssertTrue(app.buttons["auth.google"].exists)
-            app.buttons["auth.notNow"].tap()
-        }
+        UITestApp.dismissPostSessionPrompts(app)
         UITestApp.waitForHome(app)
     }
 
@@ -99,7 +100,11 @@ final class MicroLearnE2ETests: XCTestCase {
         UITestApp.answerCurrentCard(app)
 
         XCTAssertTrue(app.staticTexts["summary.title"].waitForExistence(timeout: 6))
-        app.buttons["summary.done"].tap()
+        XCTAssertTrue(app.otherElements["summary.celebration"].waitForExistence(timeout: 4)
+            || app.staticTexts["Daily goal done!"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["summary.nextRoundButton"].exists)
+        app.buttons["summary.doneButton"].tap()
+        UITestApp.dismissPostSessionPrompts(app)
         UITestApp.waitForHome(app)
     }
 
@@ -117,6 +122,8 @@ final class MicroLearnE2ETests: XCTestCase {
         XCTAssertTrue(app.staticTexts["session.mcq.prompt"].waitForExistence(timeout: 6))
         UITestApp.answerCurrentCard(app)
         XCTAssertTrue(app.staticTexts["summary.title"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["summary.nextRoundButton"].exists)
+        XCTAssertTrue(app.buttons["summary.doneButton"].exists)
     }
 
     func testOfflineStateKeepsStarterDeckUsable() {

@@ -32,6 +32,16 @@ def test_cold_start_creates_empty_user_scoped_state(anon_client: TestClient) -> 
     assert weaknesses.json()["total_count"] == 0
     assert weaknesses.json()["weaknesses"] == []
 
+    stats = anon_client.get("/v1/stats", headers=headers)
+    assert stats.status_code == 200, stats.text
+    assert stats.json() == {
+        "current_streak": 0,
+        "completed_today": 0,
+        "daily_goal": 1,
+        "daily_goal_met": False,
+        "due_count": 0,
+    }
+
 
 def test_fresh_process_can_serve_health_without_prior_requests(settings: Settings) -> None:
     app = create_app(settings)

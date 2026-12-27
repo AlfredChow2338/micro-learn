@@ -52,6 +52,14 @@ def test_sixty_second_quiz_loop_grades_every_card_type(client: TestClient, sampl
     assert summary["topic_breakdown"]
     assert all("accuracy_pct" in item and "is_weak" in item for item in summary["topic_breakdown"])
 
+    stats = client.get("/v1/stats", params={"tz_name": "UTC"})
+    assert stats.status_code == 200, stats.text
+    body = stats.json()
+    assert body["completed_today"] >= 1
+    assert body["current_streak"] >= 1
+    assert body["daily_goal"] == 1
+    assert body["daily_goal_met"] is True
+
 
 def test_retry_missed_cards_starts_a_follow_up_session(client: TestClient, sample_txt: Path) -> None:
     deck = upload_txt(client, sample_txt)

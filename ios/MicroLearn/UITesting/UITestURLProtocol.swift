@@ -45,6 +45,9 @@ final class UITestAPIStub: @unchecked Sendable {
     private var weaknesses: [[String: Any]] = []
     private var weakTopics: [[String: Any]] = []
     private var answered: [String: [String: Any]] = [:]
+    private var completedToday = 0
+    private var currentStreak = 0
+    private var acceptedEvents: [[String: Any]] = []
     private let guestUser: [String: Any] = [
         "id": "uitest-guest",
         "provider": "guest",
@@ -60,6 +63,9 @@ final class UITestAPIStub: @unchecked Sendable {
         decks = []
         weaknesses = []
         weakTopics = []
+        completedToday = 0
+        currentStreak = 0
+        acceptedEvents = []
         if scenario == .quizRemote || scenario == .weaknesses {
             decks = [Self.remoteDeck]
         }
@@ -95,6 +101,8 @@ final class UITestAPIStub: @unchecked Sendable {
                 "access_token": "uitest-guest-token",
                 "token_type": "bearer",
                 "user": guestUser,
+                "guest_linked": false,
+                "linked_decks_count": 0,
             ])
         case ("GET", "/v1/auth/me"):
             return json(200, ["user": guestUser])
@@ -108,6 +116,11 @@ final class UITestAPIStub: @unchecked Sendable {
                 "total_count": weaknesses.count,
                 "weak_topics": weakTopics,
             ])
+        case ("GET", "/v1/stats"):
+            return json(200, statsPayload())
+        case ("POST", "/v1/events"):
+            acceptedEvents.append(requestBody(request))
+            return json(202, ["accepted": 1, "duplicates": 0])
         case ("POST", "/v1/materials"):
             let deck = Self.uploadedDeck
             decks = [deck]
@@ -177,6 +190,8 @@ final class UITestAPIStub: @unchecked Sendable {
             weaknesses = [Self.sampleWeakness]
             weakTopics = [["topic": "Light Capture", "weak_card_count": 1, "total_misses": 1]]
         }
+        completedToday += 1
+        currentStreak = max(currentStreak, 1)
         return [
             "session_id": sessionId,
             "total_cards": 3,
@@ -224,6 +239,19 @@ final class UITestAPIStub: @unchecked Sendable {
             return [:]
         }
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    private func statsPayload() -> [String: Any] {
+        let dueCount = decks.reduce(0) { partial, deck in
+            partial + ((deck["due_count"] as? Int) ?? 0)
+        }
+        return [
+            "current_streak": currentStreak,
+            "completed_today": completedToday,
+            "daily_goal": 1,
+            "daily_goal_met": completedToday >= 1,
+            "due_count": dueCount,
+        ]
     }
 
     private func json(_ status: Int, _ payload: Any) -> UITestStubResult {

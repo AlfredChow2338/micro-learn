@@ -10,6 +10,20 @@ enum UITestApp {
 
     static func waitForHome(_ app: XCUIApplication, timeout: TimeInterval = 8) {
         XCTAssertTrue(app.staticTexts["home.title"].waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.otherElements["home.habitHeader"].waitForExistence(timeout: timeout)
+            || app.staticTexts["home.dueCountBadge"].waitForExistence(timeout: 2)
+            || app.otherElements["home.dueCountBadge"].waitForExistence(timeout: 1))
+    }
+
+    static func dismissPostSessionPrompts(_ app: XCUIApplication) {
+        if app.staticTexts["auth.saveProgressTitle"].waitForExistence(timeout: 3) {
+            XCTAssertTrue(app.buttons["auth.apple"].exists)
+            XCTAssertTrue(app.buttons["auth.google"].exists)
+            app.buttons["auth.notNow"].tap()
+        }
+        if app.buttons["reminder.skipButton"].waitForExistence(timeout: 3) {
+            app.buttons["reminder.skipButton"].tap()
+        }
     }
 
     static func reveal(_ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 4) {

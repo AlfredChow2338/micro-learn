@@ -56,9 +56,20 @@ enum UITestSupport {
             "activation.shownFirstSessionSavePrompt",
             "activation.shownUploadSavePrompt",
             "activation.showGuestSyncBanner",
+            "habit.localCompletionDays",
+            "habit.localCompletedToday",
+            "habit.localCompletedTodayStamp",
+            "reminder.enabled",
+            "reminder.preset",
+            "reminder.dismissed",
+            "reminder.optedIn",
+            "reminder.promptShown",
+            "reminder.completedSessionCount",
+            "reminder.realDeckSessionCount",
             APIConfig.overrideKey,
         ] {
             defaults.removeObject(forKey: key)
         }
+        LocalHabitStore.reset()
     }
 }

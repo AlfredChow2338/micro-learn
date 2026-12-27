@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from app.config import Settings
 from app.database import Database
@@ -11,7 +12,7 @@ from tests.e2e.helpers import STUDY_PASTE, answer_card, complete_session, guest_
 from tests.e2e.postgres_support import fetch_all, fetch_one
 from tests.test_auth import APPLE_AUD, GOOGLE_AUD, _base_claims, _rsa_pair, _runtime_for, _sign
 
-REQUIRED_TABLES = ("users", "decks", "cards", "sessions", "session_answers", "weaknesses")
+REQUIRED_TABLES = ("users", "decks", "cards", "sessions", "session_answers", "weaknesses", "events")
 REQUIRED_INDEXES = (
     "idx_cards_deck",
     "idx_cards_due",
@@ -23,6 +24,8 @@ REQUIRED_INDEXES = (
     "idx_sessions_user",
     "idx_weaknesses_user",
     "idx_users_provider",
+    "idx_events_user",
+    "idx_sessions_user_completed",
 )
 
 
@@ -94,12 +97,25 @@ def _seed_guest_progress(client: TestClient, headers: dict[str, str]) -> dict[st
     complete_session(client, body["session_id"], headers=headers)
     weaknesses = client.get("/v1/weaknesses", headers=headers).json()
     assert weaknesses["total_count"] >= 1
+    event_id = str(uuid4())
+    posted = client.post(
+        "/v1/events",
+        json={
+            "event_id": event_id,
+            "event_name": "session_completed",
+            "session_id": body["session_id"],
+            "properties": {"source": "postgres-e2e"},
+        },
+        headers=headers,
+    )
+    assert posted.status_code == 202, posted.text
     return {
         "deck_id": deck_id,
         "session_id": body["session_id"],
         "card_id": missed["id"],
         "card_count": deck["card_count"],
         "weakness_count": weaknesses["total_count"],
+        "event_id": event_id,
     }
 
 
@@ -130,10 +146,21 @@ def _assert_owned_progress(
     leftover_guest_decks = fetch_all(url, "SELECT id FROM decks WHERE user_id = %s", (guest_user_id,))
     leftover_guest_sessions = fetch_all(url, "SELECT id FROM sessions WHERE user_id = %s", (guest_user_id,))
     leftover_guest_weaknesses = fetch_all(url, "SELECT card_id FROM weaknesses WHERE user_id = %s", (guest_user_id,))
+    leftover_guest_events = fetch_all(url, "SELECT event_id FROM events WHERE user_id = %s", (guest_user_id,))
     assert leftover_guest_decks == []
     assert leftover_guest_sessions == []
     assert leftover_guest_weaknesses == []
+    assert leftover_guest_events == []
     assert fetch_one(url, "SELECT id FROM users WHERE id = %s", (guest_user_id,)) is None
+
+    if progress.get("event_id"):
+        events = fetch_all(
+            url,
+            "SELECT event_id, user_id FROM events WHERE event_id = %s",
+            (progress["event_id"],),
+        )
+        assert len(events) == 1
+        assert events[0]["user_id"] == user_id
 
     duplicate_decks = fetch_all(
         url,
@@ -164,6 +191,7 @@ def test_fresh_postgres_schema_initialization(postgres_settings: Settings, postg
         "cards": {"id", "deck_id", "topic", "due", "priority"},
         "sessions": {"id", "card_ids_json", "user_id"},
         "weaknesses": {"card_id", "deck_id", "miss_count", "resolved", "user_id"},
+        "events": {"id", "event_id", "user_id", "event_name", "session_id", "properties_json"},
     }.items():
         assert columns <= _column_names(postgres_url, table)
     indexes = _index_names(postgres_url)
@@ -247,6 +275,8 @@ def test_postgres_guest_links_to_new_apple_account_atomically(
             headers=headers,
         )
         assert linked.status_code == 200, linked.text
+        assert linked.json()["guest_linked"] is True
+        assert linked.json()["linked_decks_count"] == 1
         apple_id = linked.json()["user"]["id"]
         apple_headers = {"Authorization": f"Bearer {linked.json()['access_token']}"}
         decks = client.get("/v1/decks", headers=apple_headers).json()["decks"]
@@ -288,6 +318,8 @@ def test_postgres_guest_links_to_existing_apple_account_without_duplicates(
         linked = client.post("/v1/auth/apple", json={"identity_token": token}, headers=guest)
         assert linked.status_code == 200, linked.text
         assert linked.json()["user"]["id"] == apple_id
+        assert linked.json()["guest_linked"] is True
+        assert linked.json()["linked_decks_count"] == 1
         merged = {"Authorization": f"Bearer {linked.json()['access_token']}"}
         deck_ids = {deck["id"] for deck in client.get("/v1/decks", headers=merged).json()["decks"]}
         assert existing["deck_id"] in deck_ids
@@ -333,6 +365,8 @@ def test_postgres_guest_links_to_new_and_existing_google_accounts(
         progress = _seed_guest_progress(client, headers)
         linked = client.post("/v1/auth/google", json={"id_token": token}, headers=headers)
         assert linked.status_code == 200, linked.text
+        assert linked.json()["guest_linked"] is True
+        assert linked.json()["linked_decks_count"] == 1
         google_id = linked.json()["user"]["id"]
         _assert_owned_progress(
             postgres_url,
@@ -347,6 +381,8 @@ def test_postgres_guest_links_to_new_and_existing_google_accounts(
         merged = client.post("/v1/auth/google", json={"id_token": token}, headers=guest_two)
         assert merged.status_code == 200, merged.text
         assert merged.json()["user"]["id"] == google_id
+        assert merged.json()["guest_linked"] is True
+        assert merged.json()["linked_decks_count"] == 1
         merged_headers = {"Authorization": f"Bearer {merged.json()['access_token']}"}
         deck_ids = {deck["id"] for deck in client.get("/v1/decks", headers=merged_headers).json()["decks"]}
         assert progress["deck_id"] in deck_ids
@@ -441,6 +477,10 @@ def test_failed_oauth_does_not_wipe_or_reassign_guest_progress(
         assert stored_deck is not None and stored_deck["user_id"] == guest_id
         assert stored_session is not None and stored_session["user_id"] == guest_id
         assert stored_weakness is not None and stored_weakness["user_id"] == guest_id
+        stored_event = fetch_one(
+            postgres_url, "SELECT user_id FROM events WHERE event_id = %s", (progress["event_id"],)
+        )
+        assert stored_event is not None and stored_event["user_id"] == guest_id
         assert fetch_one(postgres_url, "SELECT id FROM users WHERE id = %s", (guest_id,)) is not None
         apple_users = fetch_all(postgres_url, "SELECT id FROM users WHERE provider = 'apple'")
         assert apple_users == []
@@ -490,6 +530,10 @@ def test_failed_google_auth_does_not_wipe_or_reassign_guest_progress(
         assert stored_deck is not None and stored_deck["user_id"] == guest_id
         assert stored_session is not None and stored_session["user_id"] == guest_id
         assert stored_weakness is not None and stored_weakness["user_id"] == guest_id
+        stored_event = fetch_one(
+            postgres_url, "SELECT user_id FROM events WHERE event_id = %s", (progress["event_id"],)
+        )
+        assert stored_event is not None and stored_event["user_id"] == guest_id
         assert fetch_one(postgres_url, "SELECT id FROM users WHERE id = %s", (guest_id,)) is not None
         google_users = fetch_all(postgres_url, "SELECT id FROM users WHERE provider = 'google'")
         assert google_users == []

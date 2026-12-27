@@ -80,6 +80,8 @@ def test_guest_progress_survives_apple_account_link(settings: Settings) -> None:
         )
         assert linked.status_code == 200, linked.text
         assert linked.json()["user"]["provider"] == "apple"
+        assert linked.json()["guest_linked"] is True
+        assert linked.json()["linked_decks_count"] == 1
         apple_headers = {"Authorization": f"Bearer {linked.json()['access_token']}"}
         decks = client.get("/v1/decks", headers=apple_headers).json()["decks"]
         assert any(deck["id"] == progress["deck_id"] for deck in decks)
@@ -134,7 +136,10 @@ def test_guest_progress_survives_google_oauth_link(settings: Settings) -> None:
             follow_redirects=False,
         )
         assert callback.status_code == 302, callback.text
-        token = parse_qs(urlparse(callback.headers["location"]).query)["token"][0]
+        callback_query = parse_qs(urlparse(callback.headers["location"]).query)
+        assert callback_query["guest_linked"] == ["true"]
+        assert callback_query["linked_decks_count"] == ["1"]
+        token = callback_query["token"][0]
         google_headers = {"Authorization": f"Bearer {token}"}
         me = client.get("/v1/auth/me", headers=google_headers)
         assert me.status_code == 200, me.text
@@ -145,7 +150,7 @@ def test_guest_progress_survives_google_oauth_link(settings: Settings) -> None:
 
 
 def test_protected_study_routes_reject_missing_and_invalid_tokens(anon_client: TestClient) -> None:
-    for path in ["/v1/decks", "/v1/weaknesses", "/v1/auth/me"]:
+    for path in ["/v1/decks", "/v1/weaknesses", "/v1/stats", "/v1/auth/me"]:
         missing = anon_client.get(path)
         assert missing.status_code == 401, path
         invalid = anon_client.get(path, headers={"Authorization": "Bearer not-a-token"})
@@ -154,6 +159,11 @@ def test_protected_study_routes_reject_missing_and_invalid_tokens(anon_client: T
     assert upload.status_code == 401
     session = anon_client.post("/v1/sessions", json={})
     assert session.status_code == 401
+    events = anon_client.post(
+        "/v1/events",
+        json={"event_id": "11111111-1111-4111-8111-111111111111", "event_name": "session_started"},
+    )
+    assert events.status_code == 401
 
 
 def test_account_deletion_ends_the_authenticated_journey(client: TestClient, sample_txt: Path) -> None:
