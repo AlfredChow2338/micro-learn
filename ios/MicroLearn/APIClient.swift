@@ -22,7 +22,7 @@ enum APIClientError: LocalizedError {
 
 enum APIConfig {
     static let overrideKey = "API_BASE_URL"
-    static let debugDefault = "http://127.0.0.1:8000"
+    static let debugDefault = "https://micro-learn-l9pa.onrender.com"
     static let releasePlaceholder = "https://micro-learn-l9pa.onrender.com"
 
     static func resolvedBaseURL() -> URL {
@@ -136,6 +136,20 @@ final class APIClient {
 
     func completeSession(sessionId: String) async throws -> SessionCompleteResponse {
         try await post("/v1/sessions/\(sessionId)/complete", body: Optional<String>.none)
+    }
+
+    func fetchWeaknesses(deckId: String? = nil) async throws -> WeaknessesResponse {
+        var path = "/v1/weaknesses"
+        if let deckId, !deckId.isEmpty {
+            let encoded = deckId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? deckId
+            path += "?deck_id=\(encoded)"
+        }
+        return try await get(path)
+    }
+
+    func startWeaknessSession(deckId: String? = nil, topic: String? = nil, maxCards: Int = 8) async throws -> SessionPayload {
+        let body = WeaknessSessionRequest(deckId: deckId, maxCards: maxCards, topic: topic)
+        return try await post("/v1/sessions/weaknesses", body: body)
     }
 
     private func get<T: Decodable>(_ path: String) async throws -> T {

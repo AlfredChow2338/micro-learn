@@ -5,9 +5,12 @@ import Observation
 @Observable
 final class AppModel {
     var decks: [Deck] = []
+    var weaknesses: [WeaknessItem] = []
+    var weakTopics: [WeakTopicSummary] = []
     var isLoadingDecks = false
     var homeError: String?
     var showUpload = false
+    var showWeaknesses = false
     var activeSession: SessionPayload?
     var sessionSummary: SessionCompleteResponse?
     var isStartingSession = false
@@ -41,7 +44,21 @@ final class AppModel {
         } catch {
             homeError = error.localizedDescription
         }
+        await refreshWeaknesses()
         isLoadingDecks = false
+    }
+
+    @MainActor
+    func refreshWeaknesses() async {
+        do {
+            let response = try await api.fetchWeaknesses()
+            weaknesses = response.weaknesses
+            weakTopics = response.weakTopics
+        } catch {
+            if homeError == nil {
+                homeError = error.localizedDescription
+            }
+        }
     }
 
     @MainActor
@@ -53,6 +70,19 @@ final class AppModel {
                 deckId: deckId,
                 retryMissedFromSessionId: retryMissedFromSessionId
             )
+            sessionSummary = nil
+            homeError = nil
+        } catch {
+            homeError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    func startWeaknessSession(deckId: String? = nil, topic: String? = nil) async {
+        isStartingSession = true
+        defer { isStartingSession = false }
+        do {
+            activeSession = try await api.startWeaknessSession(deckId: deckId, topic: topic)
             sessionSummary = nil
             homeError = nil
         } catch {

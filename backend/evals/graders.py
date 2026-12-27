@@ -7,6 +7,7 @@ from app.schemas import GeneratedConcept, GeneratedExerciseSet, GeneratedFillBla
 from pydantic import ValidationError
 
 BLANK_MARKERS = ("____", "___", "{{blank}}")
+FILE_EXTENSIONS = (".pdf", ".txt", ".png")
 
 
 @dataclass
@@ -40,9 +41,14 @@ def grade_exercise_set(payload: object) -> GradeReport:
     issues: list[GradeIssue] = []
     prompts: list[str] = []
     type_counts: Counter[str] = Counter()
+    topics: list[str] = []
+
+    issues.extend(_grade_title(generated.title))
 
     for index, card in enumerate(generated.cards):
         type_counts[card.type] += 1
+        topics.append(card.topic.strip())
+        issues.extend(_grade_topic(index, card.topic))
         if isinstance(card, GeneratedMCQ):
             prompts.append(card.prompt.strip())
             issues.extend(_grade_mcq(index, card))
@@ -55,7 +61,47 @@ def grade_exercise_set(payload: object) -> GradeReport:
 
     issues.extend(_grade_mix(generated, type_counts))
     issues.extend(_grade_unique_prompts(prompts))
+    issues.extend(_grade_topic_set(topics))
     return GradeReport(schema_valid=True, card_count=len(generated.cards), issues=issues)
+
+
+def _grade_title(title: str) -> list[GradeIssue]:
+    issues: list[GradeIssue] = []
+    cleaned = title.strip()
+    if not cleaned:
+        issues.append(GradeIssue(None, "title", "Generated title must be non-empty"))
+        return issues
+    lowered = cleaned.lower()
+    if any(ext in lowered for ext in FILE_EXTENSIONS):
+        issues.append(GradeIssue(None, "title", "Generated title must not include a file extension"))
+    words = cleaned.split()
+    if len(words) > 8:
+        issues.append(GradeIssue(None, "title", "Generated title must be concise"))
+    if len(cleaned) > 72:
+        issues.append(GradeIssue(None, "title", "Generated title must be concise"))
+    return issues
+
+
+def _grade_topic(index: int, topic: str) -> list[GradeIssue]:
+    issues: list[GradeIssue] = []
+    cleaned = topic.strip()
+    if not cleaned:
+        issues.append(GradeIssue(index, "topic", "Card topic must be non-empty"))
+        return issues
+    words = cleaned.split()
+    if len(words) > 4:
+        issues.append(GradeIssue(index, "topic", "Card topic must be 4 words or fewer"))
+    lowered = cleaned.lower()
+    if any(ext in lowered for ext in FILE_EXTENSIONS):
+        issues.append(GradeIssue(index, "topic", "Card topic must not include a file extension"))
+    return issues
+
+
+def _grade_topic_set(topics: list[str]) -> list[GradeIssue]:
+    distinct = {topic.lower() for topic in topics if topic}
+    if topics and not (2 <= len(distinct) <= 4):
+        return [GradeIssue(None, "topic", "Expected 2 to 4 distinct topic labels")]
+    return []
 
 
 def _grade_mcq(index: int, card: GeneratedMCQ) -> list[GradeIssue]:

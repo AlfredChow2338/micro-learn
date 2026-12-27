@@ -34,6 +34,7 @@ class MCQCard(BaseModel):
     type: Literal["mcq"] = "mcq"
     prompt: str
     options: list[str] = Field(min_length=4, max_length=4)
+    topic: str = "General"
 
 
 class FillBlankCard(BaseModel):
@@ -41,6 +42,7 @@ class FillBlankCard(BaseModel):
     type: Literal["fill_blank"] = "fill_blank"
     prompt: str
     chips: list[str] = Field(min_length=4, max_length=4)
+    topic: str = "General"
 
 
 class ConceptCard(BaseModel):
@@ -49,6 +51,7 @@ class ConceptCard(BaseModel):
     title: str
     explanation: str
     rule_of_thumb: str
+    topic: str = "General"
 
 
 ExerciseCard = Annotated[
@@ -88,12 +91,66 @@ class MissedItem(BaseModel):
     explanation: str
 
 
+class MissedCardItem(BaseModel):
+    card_id: str
+    card_type: CardType
+    prompt: str
+    your_answer: str
+    correct_answer: str
+    explanation: str
+    rule_of_thumb: str | None = None
+    topic: str = "General"
+
+
+class TopicBreakdownItem(BaseModel):
+    topic: str
+    correct: int
+    total: int
+    accuracy_pct: int
+    is_weak: bool
+
+
 class SessionCompleteResponse(BaseModel):
     session_id: str
     total_cards: int
     correct_count: int
     elapsed_seconds: float
     missed_items: list[MissedItem]
+    missed_cards: list[MissedCardItem] = Field(default_factory=list)
+    topic_breakdown: list[TopicBreakdownItem] = Field(default_factory=list)
+
+
+class WeaknessItem(BaseModel):
+    card_id: str
+    deck_id: str
+    deck_title: str
+    card_type: CardType
+    prompt: str
+    your_last_answer: str
+    correct_answer: str
+    explanation: str
+    rule_of_thumb: str | None = None
+    miss_count: int
+    last_missed_at: datetime
+    topic: str = "General"
+
+
+class WeakTopicSummary(BaseModel):
+    topic: str
+    weak_card_count: int
+    total_misses: int
+
+
+class WeaknessesResponse(BaseModel):
+    weaknesses: list[WeaknessItem]
+    total_count: int
+    weak_topics: list[WeakTopicSummary] = Field(default_factory=list)
+
+
+class WeaknessSessionRequest(BaseModel):
+    deck_id: str | None = None
+    max_cards: int = Field(default=8, ge=1, le=20)
+    topic: str | None = None
 
 
 class GeneratedMCQ(BaseModel):
@@ -102,6 +159,7 @@ class GeneratedMCQ(BaseModel):
     options: list[str] = Field(min_length=4, max_length=4)
     correct_index: int = Field(ge=0, le=3)
     explanation: str
+    topic: str = Field(min_length=1)
 
 
 class GeneratedFillBlank(BaseModel):
@@ -110,6 +168,7 @@ class GeneratedFillBlank(BaseModel):
     chips: list[str] = Field(min_length=4, max_length=4)
     correct_answer: str
     explanation: str
+    topic: str = Field(min_length=1)
 
 
 class GeneratedConcept(BaseModel):
@@ -117,6 +176,7 @@ class GeneratedConcept(BaseModel):
     title: str
     explanation: str
     rule_of_thumb: str
+    topic: str = Field(min_length=1)
 
 
 GeneratedCard = Annotated[
@@ -126,4 +186,5 @@ GeneratedCard = Annotated[
 
 
 class GeneratedExerciseSet(BaseModel):
+    title: str = Field(min_length=1)
     cards: list[GeneratedCard]

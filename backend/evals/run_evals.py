@@ -76,6 +76,8 @@ def run_evals(*, live: bool = False, settings: Settings | None = None) -> list[C
         report = grade_exercise_set(generated.model_dump())
         checks = {
             "schema": report.schema_valid,
+            "title": not any(issue.check == "title" for issue in report.issues),
+            "topic": not any(issue.check == "topic" for issue in report.issues),
             "mcq": not any(issue.check == "mcq" for issue in report.issues),
             "fill": not any(issue.check == "fill_blank" for issue in report.issues),
             "concept": not any(issue.check == "concept_card" for issue in report.issues),
@@ -97,7 +99,7 @@ def run_evals(*, live: bool = False, settings: Settings | None = None) -> list[C
 
 
 def print_summary(results: list[CaseResult]) -> None:
-    headers = ("CASE", "CARDS", "SCHEMA", "MCQ", "FILL", "CONCEPT", "MIX", "UNIQUE", "RESULT")
+    headers = ("CASE", "CARDS", "SCHEMA", "TITLE", "TOPIC", "MCQ", "FILL", "CONCEPT", "MIX", "UNIQUE", "RESULT")
     rows = [headers]
     for result in results:
         rows.append(
@@ -105,6 +107,8 @@ def print_summary(results: list[CaseResult]) -> None:
                 result.case_id,
                 str(result.card_count),
                 _flag(result.checks["schema"]),
+                _flag(result.checks["title"]),
+                _flag(result.checks["topic"]),
                 _flag(result.checks["mcq"]),
                 _flag(result.checks["fill"]),
                 _flag(result.checks["concept"]),

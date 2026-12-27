@@ -23,10 +23,20 @@ def test_openapi_includes_v1_endpoints(client: TestClient) -> None:
         "/v1/sessions",
         "/v1/sessions/{session_id}/answers",
         "/v1/sessions/{session_id}/complete",
+        "/v1/sessions/weaknesses",
+        "/v1/weaknesses",
     ]:
         assert path in paths
     components = schema.json()["components"]["schemas"]
-    for name in ["DeckOut", "SessionOut", "AnswerResponse", "SessionCompleteResponse"]:
+    for name in [
+        "DeckOut",
+        "SessionOut",
+        "AnswerResponse",
+        "SessionCompleteResponse",
+        "WeaknessesResponse",
+        "MissedCardItem",
+        "TopicBreakdownItem",
+    ]:
         assert name in components
 
 
@@ -35,7 +45,10 @@ def test_upload_txt_and_list_decks(client: TestClient, sample_txt: Path) -> None
     listed = client.get("/v1/decks").json()["decks"]
     assert len(listed) == 1
     assert listed[0]["id"] == deck["id"]
-    assert listed[0]["title"] == "Photosynthesis"
+    assert listed[0]["title"]
+    assert listed[0]["title"] != "photosynthesis.txt"
+    assert ".txt" not in listed[0]["title"].lower()
+    assert ".pdf" not in listed[0]["title"].lower()
     assert listed[0]["source_filename"] == "photosynthesis.txt"
     assert listed[0]["source_type"] == "txt"
     assert listed[0]["status"] == "ready"
@@ -127,7 +140,11 @@ def test_create_five_card_session(client: TestClient, sample_txt: Path) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["session_id"]
-    assert body["deck_title"] == "Photosynthesis"
+    assert body["deck_title"]
+    assert ".txt" not in body["deck_title"].lower()
+    for card in body["cards"]:
+        assert card["topic"]
+        assert len(card["topic"].split()) <= 4
     assert len(body["cards"]) == 5
     types = {card["type"] for card in body["cards"]}
     assert types <= {"mcq", "fill_blank", "concept_card"}
@@ -206,6 +223,17 @@ def test_grade_all_card_types_and_complete(client: TestClient, sample_txt: Path)
         assert item["card_id"]
         assert item["prompt"]
         assert item["explanation"]
+    assert len(summary["missed_cards"]) == 3
+    for item in summary["missed_cards"]:
+        assert item["card_id"]
+        assert item["card_type"] in {"mcq", "fill_blank", "concept_card"}
+        assert item["prompt"]
+        assert item["your_answer"]
+        assert item["correct_answer"]
+        assert item["explanation"]
+        assert item["topic"]
+    assert summary["topic_breakdown"]
+    assert all("topic" in item and "accuracy_pct" in item for item in summary["topic_breakdown"])
 
 
 def test_retry_missed_items(client: TestClient, sample_txt: Path) -> None:

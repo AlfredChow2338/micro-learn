@@ -33,7 +33,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
       configs:
         Debug:
-          API_BASE_URL: "http://127.0.0.1:8000"
+          API_BASE_URL: "https://micro-learn-l9pa.onrender.com"
         Release:
           API_BASE_URL: "https://micro-learn-l9pa.onrender.com"
     info:

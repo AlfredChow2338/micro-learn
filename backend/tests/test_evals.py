@@ -36,6 +36,7 @@ def test_trace_logger_writes_required_fields(tmp_path: Path) -> None:
 
 def test_graders_accept_valid_set_and_reject_broken_cards() -> None:
     valid = {
+        "title": "Photosynthesis In Plants",
         "cards": [
             {
                 "type": "mcq",
@@ -43,6 +44,7 @@ def test_graders_accept_valid_set_and_reject_broken_cards() -> None:
                 "options": ["Chlorophyll", "Xylem", "Stomata", "Glucose"],
                 "correct_index": 0,
                 "explanation": "Chlorophyll absorbs light.",
+                "topic": "Light Absorption",
             },
             {
                 "type": "fill_blank",
@@ -50,12 +52,14 @@ def test_graders_accept_valid_set_and_reject_broken_cards() -> None:
                 "chips": ["carbon", "oxygen", "nitrogen", "helium"],
                 "correct_answer": "carbon",
                 "explanation": "Carbon dioxide is fixed into glucose.",
+                "topic": "Calvin Cycle",
             },
             {
                 "type": "concept_card",
                 "title": "Stomata",
                 "explanation": "Stomata are leaf pores that regulate gas exchange.",
                 "rule_of_thumb": "Open stomata trade water for CO2.",
+                "topic": "Gas Exchange",
             },
             {
                 "type": "mcq",
@@ -63,6 +67,7 @@ def test_graders_accept_valid_set_and_reject_broken_cards() -> None:
                 "options": ["Water", "Pollen", "Nectar", "Spores"],
                 "correct_index": 0,
                 "explanation": "Xylem carries water and minerals.",
+                "topic": "Gas Exchange",
             },
             {
                 "type": "fill_blank",
@@ -70,6 +75,7 @@ def test_graders_accept_valid_set_and_reject_broken_cards() -> None:
                 "chips": ["minerals", "petals", "pollen", "spores"],
                 "correct_answer": "minerals",
                 "explanation": "Roots take up water and minerals.",
+                "topic": "Calvin Cycle",
             },
         ]
     }

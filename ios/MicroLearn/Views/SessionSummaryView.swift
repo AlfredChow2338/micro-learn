@@ -5,7 +5,6 @@ struct SessionSummaryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let summary: SessionCompleteResponse
 
-    @State private var expanded: Set<String> = []
     @State private var showAccuracy = false
     @State private var showTime = false
 
@@ -27,8 +26,12 @@ struct SessionSummaryView: View {
                             .opacity(showTime ? 1 : 0)
                     }
 
-                    if !summary.missedItems.isEmpty {
-                        missedReview
+                    if !summary.topicBreakdown.isEmpty {
+                        topicBreakdown
+                    }
+
+                    if !reviewCards.isEmpty {
+                        mistakesToReview
                     }
                 }
                 .padding(.horizontal, DuoTheme.margin)
@@ -37,6 +40,15 @@ struct SessionSummaryView: View {
             }
 
             VStack(spacing: 12) {
+                if !reviewCards.isEmpty {
+                    Button("Practice mistakes") {
+                        Task { await practiceMistakes() }
+                    }
+                    .buttonStyle(DuoButtonStyle(kind: .fox))
+                    .disabled(model.isStartingSession)
+                    .accessibilityLabel("Practice mistakes")
+                }
+
                 Button("Done") {
                     model.sessionSummary = nil
                     Task { await model.refreshDecks() }
@@ -60,6 +72,22 @@ struct SessionSummaryView: View {
         .onAppear(perform: animateStats)
     }
 
+    private var reviewCards: [MissedCardItem] {
+        if !summary.missedCards.isEmpty {
+            return summary.missedCards
+        }
+        return summary.missedItems.map { item in
+            MissedCardItem(
+                cardId: item.cardId,
+                cardType: "mcq",
+                prompt: item.prompt,
+                yourAnswer: "",
+                correctAnswer: "",
+                explanation: item.explanation
+            )
+        }
+    }
+
     private var trophy: some View {
         ZStack {
             Circle()
@@ -74,43 +102,97 @@ struct SessionSummaryView: View {
         .accessibilityLabel("Trophy")
     }
 
-    private var missedReview: some View {
+    private var topicBreakdown: some View {
         DuoCardSurface {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Review misses")
-                    .duoFont(16, weight: .heavy)
-                    .foregroundStyle(DuoTheme.eel)
-
-                ForEach(summary.missedItems) { item in
-                    Button {
-                        if expanded.contains(item.id) {
-                            expanded.remove(item.id)
-                        } else {
-                            expanded.insert(item.id)
-                        }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(item.prompt)
-                                .duoFont(15, weight: .bold)
-                                .foregroundStyle(DuoTheme.eel)
-                                .multilineTextAlignment(.leading)
-                            if expanded.contains(item.id) {
-                                Text(item.explanation)
-                                    .duoFont(14, weight: .medium)
-                                    .foregroundStyle(DuoTheme.wolf)
-                                    .multilineTextAlignment(.leading)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(DuoTheme.polar)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Topic breakdown")
+                        .duoFont(16, weight: .heavy)
+                        .foregroundStyle(DuoTheme.eel)
+                        .textCase(.uppercase)
+                    Spacer()
+                    if summary.topicBreakdown.contains(where: \.isWeak) {
+                        DuoPill(
+                            text: "WEAKNESS",
+                            fill: DuoTheme.foxOrangeSoft,
+                            foreground: DuoTheme.cardinalRedText,
+                            border: DuoTheme.foxOrange
+                        )
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.prompt)
+                }
+
+                ForEach(summary.topicBreakdown) { item in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(item.topic)
+                                .duoFont(15, weight: .bold)
+                                .foregroundStyle(item.isWeak ? DuoTheme.cardinalRedText : DuoTheme.eel)
+                            Spacer()
+                            Text("\(item.correct)/\(item.total)")
+                                .duoFont(14, weight: .heavy)
+                                .foregroundStyle(item.isWeak ? DuoTheme.foxOrange : DuoTheme.featherGreenText)
+                        }
+                        topicBar(item)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(item.topic), \(item.correct) of \(item.total)\(item.isWeak ? ", weakness" : "")")
                 }
             }
             .padding(16)
+        }
+    }
+
+    private func topicBar(_ item: TopicBreakdownItem) -> some View {
+        GeometryReader { proxy in
+            let fraction = item.total > 0 ? CGFloat(item.correct) / CGFloat(item.total) : 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(DuoTheme.swan)
+                Capsule()
+                    .fill(item.isWeak ? DuoTheme.foxOrange : DuoTheme.featherGreen)
+                    .frame(width: max(proxy.size.width * fraction, fraction > 0 ? 10 : 0))
+            }
+        }
+        .frame(height: 10)
+    }
+
+    private var mistakesToReview: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Mistakes to review")
+                .duoFont(16, weight: .heavy)
+                .foregroundStyle(DuoTheme.eel)
+                .textCase(.uppercase)
+
+            ForEach(reviewCards) { item in
+                DuoCardSurface(border: DuoTheme.swan, lip: DuoTheme.swan, radius: 16, lipHeight: 2) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(item.topic)
+                            .duoFont(12, weight: .heavy)
+                            .tracking(0.6)
+                            .textCase(.uppercase)
+                            .foregroundStyle(DuoTheme.macawBlue)
+                        Text(item.prompt)
+                            .duoFont(16, weight: .bold)
+                            .foregroundStyle(DuoTheme.eel)
+                            .multilineTextAlignment(.leading)
+                        if !item.yourAnswer.isEmpty {
+                            Text("Your answer: \(item.yourAnswer)")
+                                .duoFont(14, weight: .semibold)
+                                .foregroundStyle(DuoTheme.cardinalRedText)
+                        }
+                        if !item.correctAnswer.isEmpty {
+                            Text("Correct answer: \(item.correctAnswer)")
+                                .duoFont(14, weight: .semibold)
+                                .foregroundStyle(DuoTheme.featherGreenText)
+                        }
+                        Text(item.explanation)
+                            .duoFont(14, weight: .medium)
+                            .foregroundStyle(DuoTheme.wolf)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                }
+            }
         }
     }
 
@@ -144,8 +226,12 @@ struct SessionSummaryView: View {
         }
     }
 
+    private func practiceMistakes() async {
+        await model.startWeaknessSession()
+    }
+
     private func practiceAgain() async {
-        if summary.missedItems.isEmpty {
+        if reviewCards.isEmpty {
             await model.startSession()
         } else {
             await model.startSession(retryMissedFromSessionId: summary.sessionId)
@@ -158,7 +244,7 @@ struct SessionSummaryView: View {
         summary: SessionCompleteResponse(
             sessionId: "preview-session",
             totalCards: 5,
-            correctCount: 4,
+            correctCount: 3,
             elapsedSeconds: 48,
             missedItems: [
                 MissedItem(
@@ -166,6 +252,38 @@ struct SessionSummaryView: View {
                     prompt: "What does a loss function measure?",
                     explanation: "A loss function measures model error."
                 )
+            ],
+            missedCards: [
+                MissedCardItem(
+                    cardId: "mcq-1",
+                    cardType: "mcq",
+                    prompt: "What does a loss function measure?",
+                    yourAnswer: "Learning rate",
+                    correctAnswer: "Model error",
+                    explanation: "A loss function measures model error.",
+                    topic: "Training Loops"
+                )
+            ],
+            topicBreakdown: [
+                TopicBreakdownItem(topic: "Training Loops", correct: 0, total: 2, accuracyPct: 0, isWeak: true),
+                TopicBreakdownItem(topic: "Loss Functions", correct: 2, total: 2, accuracyPct: 100, isWeak: false)
+            ]
+        )
+    )
+    .environment(AppModel())
+}
+
+#Preview("Perfect summary") {
+    SessionSummaryView(
+        summary: SessionCompleteResponse(
+            sessionId: "preview-perfect",
+            totalCards: 5,
+            correctCount: 5,
+            elapsedSeconds: 41,
+            missedItems: [],
+            missedCards: [],
+            topicBreakdown: [
+                TopicBreakdownItem(topic: "Grading Loops", correct: 3, total: 3, accuracyPct: 100, isWeak: false)
             ]
         )
     )

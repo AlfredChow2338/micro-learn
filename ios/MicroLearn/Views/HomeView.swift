@@ -11,6 +11,9 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         unitBanner
+                        if !model.weaknesses.isEmpty {
+                            weaknessesBanner
+                        }
                         if let error = model.homeError {
                             errorBanner(error)
                         }
@@ -39,6 +42,10 @@ struct HomeView: View {
             }
             .sheet(isPresented: $model.showUpload) {
                 UploadSheetView()
+                    .environment(model)
+            }
+            .navigationDestination(isPresented: $model.showWeaknesses) {
+                WeaknessesView()
                     .environment(model)
             }
             .fullScreenCover(isPresented: Binding(
@@ -141,6 +148,41 @@ struct HomeView: View {
             }
         }
         .padding(.bottom, 4)
+    }
+
+    private var weaknessesBanner: some View {
+        Button {
+            Haptics.tap()
+            model.showWeaknesses = true
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Weaknesses to review")
+                        .duoFont(13, weight: .heavy)
+                        .tracking(0.6)
+                        .textCase(.uppercase)
+                        .foregroundStyle(DuoTheme.snow)
+                    Text(weaknessSummary)
+                        .duoFont(18, weight: .heavy)
+                        .foregroundStyle(DuoTheme.snow)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .foregroundStyle(DuoTheme.snow)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(DuoWeaknessBannerStyle())
+        .accessibilityLabel(weaknessSummary)
+    }
+
+    private var weaknessSummary: String {
+        let count = model.weaknesses.count
+        let noun = count == 1 ? "weak concept" : "weak concepts"
+        return "\(count) \(noun) to revise"
     }
 
     private var bannerSummary: String {
@@ -287,6 +329,23 @@ struct HomeView: View {
             }
             try? await Task.sleep(for: .seconds(1.2))
         }
+    }
+}
+
+private struct DuoWeaknessBannerStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(DuoTheme.foxOrangeLip)
+            configuration.label
+                .background {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(DuoTheme.foxOrange)
+                }
+                .offset(y: pressed ? 4 : 0)
+        }
+        .padding(.bottom, 4)
     }
 }
 
