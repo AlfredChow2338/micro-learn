@@ -51,10 +51,8 @@ struct SessionSummaryView: View {
                 }
 
                 Button("Done") {
+                    model.noteCompletedSession(isGuest: auth.isGuest)
                     model.sessionSummary = nil
-                    model.noteCompletedSession(isGuest: auth.isGuest) {
-                        auth.presentSaveProgress()
-                    }
                     Task { await model.refreshDecks() }
                 }
                 .buttonStyle(DuoButtonStyle(kind: .secondary))

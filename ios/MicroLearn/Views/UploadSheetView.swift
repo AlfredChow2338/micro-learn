@@ -249,9 +249,7 @@ struct UploadSheetView: View {
             _ = try await work()
             uploadProgress = 1
             await model.refreshDecks()
-            model.noteUploadedRealDeck(isGuest: auth.isGuest) {
-                auth.presentSaveProgress()
-            }
+            model.noteUploadedRealDeck(isGuest: auth.isGuest)
             try? await Task.sleep(for: .milliseconds(450))
             dismiss()
         } catch {

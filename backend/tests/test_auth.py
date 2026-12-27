@@ -85,6 +85,8 @@ def test_guest_sign_in_and_me(anon_client: TestClient) -> None:
     assert body["access_token"]
     assert body["user"]["provider"] == "guest"
     assert body["user"]["display_name"] == "Guest"
+    assert body["guest_linked"] is False
+    assert body["linked_decks_count"] == 0
     me = anon_client.get("/v1/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"})
     assert me.status_code == 200, me.text
     assert me.json()["user"]["id"] == body["user"]["id"]
@@ -130,6 +132,8 @@ def test_apple_token_verification_valid_bad_signature_and_audience(settings: Set
         assert ok.json()["user"]["provider"] == "apple"
         assert ok.json()["user"]["email"] == "ada@example.com"
         assert ok.json()["user"]["display_name"] == "Ada Lovelace"
+        assert ok.json()["guest_linked"] is False
+        assert ok.json()["linked_decks_count"] == 0
 
         bad_sig = _sign(
             other_key,
@@ -252,6 +256,8 @@ def test_google_oauth_start_and_callback_redirect(settings: Settings) -> None:
         assert redirected.scheme == "microlearn"
         assert redirected.netloc == "auth"
         token = parse_qs(redirected.query)["token"][0]
+        assert parse_qs(redirected.query)["guest_linked"] == ["false"]
+        assert parse_qs(redirected.query)["linked_decks_count"] == ["0"]
         me = client.get("/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
         assert me.status_code == 200, me.text
         assert me.json()["user"]["provider"] == "google"

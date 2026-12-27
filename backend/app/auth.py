@@ -59,6 +59,13 @@ class User:
         }
 
 
+@dataclass(frozen=True)
+class OAuthSignInResult:
+    user: User
+    guest_linked: bool = False
+    linked_decks_count: int = 0
+
+
 def jwt_secret(settings: Settings) -> str:
     global _warned_missing_secret
     secret = (settings.auth_jwt_secret or "").strip()

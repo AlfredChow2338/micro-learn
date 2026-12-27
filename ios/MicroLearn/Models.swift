@@ -463,6 +463,52 @@ struct AuthResponse: Codable, Hashable {
     let accessToken: String
     let tokenType: String
     let user: UserProfile
+    var guestLinked: Bool = false
+    var linkedDecksCount: Int = 0
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken, tokenType, user, guestLinked, linkedDecksCount
+    }
+
+    init(
+        accessToken: String,
+        tokenType: String,
+        user: UserProfile,
+        guestLinked: Bool = false,
+        linkedDecksCount: Int = 0
+    ) {
+        self.accessToken = accessToken
+        self.tokenType = tokenType
+        self.user = user
+        self.guestLinked = guestLinked
+        self.linkedDecksCount = linkedDecksCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        accessToken = try container.decode(String.self, forKey: .accessToken)
+        tokenType = try container.decode(String.self, forKey: .tokenType)
+        user = try container.decode(UserProfile.self, forKey: .user)
+        guestLinked = try container.decodeIfPresent(Bool.self, forKey: .guestLinked) ?? false
+        linkedDecksCount = try container.decodeIfPresent(Int.self, forKey: .linkedDecksCount) ?? 0
+    }
+}
+
+struct GuestLinkResult: Hashable {
+    let guestLinked: Bool
+    let linkedDecksCount: Int
+
+    static let none = GuestLinkResult(guestLinked: false, linkedDecksCount: 0)
+
+    init(guestLinked: Bool, linkedDecksCount: Int) {
+        self.guestLinked = guestLinked
+        self.linkedDecksCount = linkedDecksCount
+    }
+
+    init(response: AuthResponse) {
+        self.guestLinked = response.guestLinked
+        self.linkedDecksCount = response.linkedDecksCount
+    }
 }
 
 struct MeResponse: Codable, Hashable {
@@ -473,6 +519,7 @@ struct AppleAuthRequest: Codable, Hashable {
     let identityToken: String
     let fullName: String?
     let email: String?
+    let guestToken: String?
 }
 
 struct APIErrorBody: Codable {

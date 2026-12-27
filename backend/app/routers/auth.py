@@ -1,4 +1,4 @@
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
@@ -47,9 +47,27 @@ def _user_out(user: User) -> UserOut:
     )
 
 
-def _auth_response(user: User, request: Request) -> AuthResponse:
+def _auth_response(
+    user: User,
+    request: Request,
+    *,
+    guest_linked: bool = False,
+    linked_decks_count: int = 0,
+) -> AuthResponse:
     token = mint_access_token(user, request.app.state.settings)
-    return AuthResponse(access_token=token, token_type="bearer", user=_user_out(user))
+    return AuthResponse(
+        access_token=token,
+        token_type="bearer",
+        user=_user_out(user),
+        guest_linked=guest_linked,
+        linked_decks_count=linked_decks_count,
+    )
+
+
+def _redirect_with_query(app_redirect: str, params: dict[str, str]) -> str:
+    parsed = urlparse(app_redirect)
+    query = urlencode(params)
+    return urlunparse(parsed._replace(query=query))
 
 
 def _claim_email(claims: dict[str, object], fallback: str | None) -> str | None:
@@ -79,14 +97,19 @@ def sign_in_with_apple(body: AppleAuthRequest, request: Request) -> AuthResponse
         claims = runtime.apple_verifier.verify(body.identity_token, audience)
     except AuthError as exc:
         raise HTTPException(status_code=401, detail=exc.message) from exc
-    user = request.app.state.db.complete_oauth_sign_in(
+    result = request.app.state.db.complete_oauth_sign_in(
         provider="apple",
         provider_sub=str(claims["sub"]),
         email=_claim_email(claims, body.email),
         display_name=_claim_name(claims, body.full_name),
         guest_user_id=resolve_linkable_guest_user_id(request, body.guest_token),
     )
-    return _auth_response(user, request)
+    return _auth_response(
+        result.user,
+        request,
+        guest_linked=result.guest_linked,
+        linked_decks_count=result.linked_decks_count,
+    )
 
 
 @router.post("/google", response_model=AuthResponse)
@@ -98,14 +121,19 @@ def sign_in_with_google(body: GoogleAuthRequest, request: Request) -> AuthRespon
         claims = runtime.google_verifier.verify(body.id_token, audience)
     except AuthError as exc:
         raise HTTPException(status_code=401, detail=exc.message) from exc
-    user = request.app.state.db.complete_oauth_sign_in(
+    result = request.app.state.db.complete_oauth_sign_in(
         provider="google",
         provider_sub=str(claims["sub"]),
         email=_claim_email(claims, None),
         display_name=_claim_name(claims, None),
         guest_user_id=resolve_linkable_guest_user_id(request, body.guest_token),
     )
-    return _auth_response(user, request)
+    return _auth_response(
+        result.user,
+        request,
+        guest_linked=result.guest_linked,
+        linked_decks_count=result.linked_decks_count,
+    )
 
 
 @router.get("/google/start")
@@ -178,16 +206,23 @@ def google_oauth_callback(
             raise AuthError("Google token response did not include an id_token")
         audience = (settings.google_client_id or "").strip() or None
         claims = runtime.google_verifier.verify(id_token, audience)
-        user = request.app.state.db.complete_oauth_sign_in(
+        result = request.app.state.db.complete_oauth_sign_in(
             provider="google",
             provider_sub=str(claims["sub"]),
             email=_claim_email(claims, None),
             display_name=_claim_name(claims, None),
             guest_user_id=guest_user_id_from_oauth_state(state_payload, request),
         )
-        access_token = mint_access_token(user, settings)
+        access_token = mint_access_token(result.user, settings)
         return RedirectResponse(
-            f"{app_redirect}?token={quote(access_token, safe='')}",
+            _redirect_with_query(
+                app_redirect,
+                {
+                    "token": access_token,
+                    "guest_linked": "true" if result.guest_linked else "false",
+                    "linked_decks_count": str(result.linked_decks_count),
+                },
+            ),
             status_code=302,
         )
     except HTTPException as exc:

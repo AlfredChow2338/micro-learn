@@ -54,7 +54,7 @@ struct HomeView: View {
                     .environment(model)
                     .environmentObject(auth)
             }
-            .sheet(isPresented: $model.showUpload) {
+            .sheet(isPresented: $model.showUpload, onDismiss: presentPendingSaveProgressIfNeeded) {
                 UploadSheetView()
                     .environment(model)
                     .environmentObject(auth)
@@ -71,15 +71,21 @@ struct HomeView: View {
                     .environmentObject(auth)
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
+                    .onAppear {
+                        model.markSaveProgressPromptPresented()
+                    }
             }
             .navigationDestination(isPresented: $model.showWeaknesses) {
                 WeaknessesView()
                     .environment(model)
             }
-            .fullScreenCover(isPresented: Binding(
-                get: { model.activeSession != nil || model.sessionSummary != nil },
-                set: { if !$0 { model.closeSession() } }
-            )) {
+            .fullScreenCover(
+                isPresented: Binding(
+                    get: { model.activeSession != nil || model.sessionSummary != nil },
+                    set: { if !$0 { model.closeSession() } }
+                ),
+                onDismiss: presentPendingSaveProgressIfNeeded
+            ) {
                 if let session = model.activeSession {
                     SessionView(session: session)
                         .environment(model)
@@ -193,10 +199,7 @@ struct HomeView: View {
     private var uploadNotesCTA: some View {
         Button {
             Haptics.tap()
-            Task {
-                await auth.establishGuestSession()
-                model.showUpload = true
-            }
+            model.showUpload = true
         } label: {
             HStack(spacing: 14) {
                 DuoIconBadge(
@@ -431,6 +434,16 @@ struct HomeView: View {
         case .processing: return DuoTheme.macawBlue
         case .failed: return DuoTheme.cardinalRedText
         }
+    }
+
+    private func presentPendingSaveProgressIfNeeded() {
+        guard model.pendingSaveProgressPrompt != nil else { return }
+        guard auth.isGuest else {
+            model.clearPendingSaveProgressPrompt()
+            return
+        }
+        guard !model.showUpload, model.activeSession == nil, model.sessionSummary == nil else { return }
+        auth.presentSaveProgress()
     }
 
     private func pollWhileProcessing() async {

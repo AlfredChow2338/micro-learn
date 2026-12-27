@@ -93,9 +93,14 @@ final class APIClient: @unchecked Sendable {
         identityToken: String,
         fullName: String?,
         email: String?,
-        guestToken: String? = nil
+        guestToken: String?
     ) async throws -> AuthResponse {
-        let body = AppleAuthRequest(identityToken: identityToken, fullName: fullName, email: email)
+        let body = AppleAuthRequest(
+            identityToken: identityToken,
+            fullName: fullName,
+            email: email,
+            guestToken: guestToken
+        )
         return try await post(
             "/v1/auth/apple",
             body: body,
@@ -229,7 +234,14 @@ final class APIClient: @unchecked Sendable {
         timeout: TimeInterval = 60
     ) async throws -> T {
         let request = try makeRequest(path: path, method: "GET", authenticated: authenticated, timeout: timeout)
-        return try await send(request)
+        return try await send(
+            request,
+            clearsSessionOnUnauthorized: Self.shouldClearSessionOnUnauthorized(
+                path: path,
+                authenticated: authenticated,
+                bearerToken: nil
+            )
+        )
     }
 
     private func post<T: Decodable, Body: Encodable>(
@@ -253,12 +265,27 @@ final class APIClient: @unchecked Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data("{}".utf8)
         }
-        return try await send(request)
+        return try await send(
+            request,
+            clearsSessionOnUnauthorized: Self.shouldClearSessionOnUnauthorized(
+                path: path,
+                authenticated: authenticated,
+                bearerToken: bearerToken
+            )
+        )
     }
 
     private func delete(_ path: String) async throws {
         let request = try makeRequest(path: path, method: "DELETE", authenticated: true)
-        let _: EmptyResponse = try await send(request, allowEmpty: true)
+        let _: EmptyResponse = try await send(
+            request,
+            allowEmpty: true,
+            clearsSessionOnUnauthorized: Self.shouldClearSessionOnUnauthorized(
+                path: path,
+                authenticated: true,
+                bearerToken: nil
+            )
+        )
     }
 
     private func uploadMultipart(
@@ -288,7 +315,7 @@ final class APIClient: @unchecked Sendable {
         }
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
         request.httpBody = body
-        return try await send(request)
+        return try await send(request, clearsSessionOnUnauthorized: true)
     }
 
     private func multipartField(name: String, value: String, boundary: String) -> Data {
@@ -320,7 +347,11 @@ final class APIClient: @unchecked Sendable {
         return request
     }
 
-    private func send<T: Decodable>(_ request: URLRequest, allowEmpty: Bool = false) async throws -> T {
+    private func send<T: Decodable>(
+        _ request: URLRequest,
+        allowEmpty: Bool = false,
+        clearsSessionOnUnauthorized: Bool
+    ) async throws -> T {
         let data: Data
         let response: URLResponse
         do {
@@ -332,8 +363,7 @@ final class APIClient: @unchecked Sendable {
             throw APIClientError.badStatus(-1, "No HTTP response")
         }
         if http.statusCode == 401 {
-            let sentToken = request.value(forHTTPHeaderField: "Authorization")?.isEmpty == false
-            if sentToken {
+            if clearsSessionOnUnauthorized {
                 onUnauthorized?()
             }
             let message = (try? decoder.decode(APIErrorBody.self, from: data))?.detail
@@ -356,6 +386,26 @@ final class APIClient: @unchecked Sendable {
         } catch {
             throw APIClientError.decoding(error)
         }
+    }
+
+    private static func shouldClearSessionOnUnauthorized(
+        path: String,
+        authenticated: Bool,
+        bearerToken: String?
+    ) -> Bool {
+        let normalized = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+            .first
+            .map(String.init) ?? path
+        if normalized.hasPrefix("/v1/auth/") {
+            return false
+        }
+        if !authenticated {
+            return false
+        }
+        if let bearerToken, !bearerToken.isEmpty {
+            return false
+        }
+        return true
     }
 
     private func mimeType(for filename: String) -> String {

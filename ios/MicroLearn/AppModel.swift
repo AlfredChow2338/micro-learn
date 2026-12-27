@@ -19,6 +19,7 @@ final class AppModel {
     var localSessionAnswers: [String: LocalAnswerRecord] = [:]
     var localSessionStartedAt: Date?
     var showGuestSyncBanner = false
+    var pendingSaveProgressPrompt: SaveProgressPrompt?
 
     let api: APIClient
 
@@ -195,14 +196,14 @@ final class AppModel {
         showAPIOverride = false
         localSessionAnswers = [:]
         localSessionStartedAt = nil
+        pendingSaveProgressPrompt = nil
     }
 
     @MainActor
-    func noteCompletedSession(isGuest: Bool, presentSaveProgress: () -> Void) {
+    func noteCompletedSession(isGuest: Bool) {
         guard isGuest else { return }
         if !UserDefaults.standard.bool(forKey: Self.firstSessionPromptKey) {
-            UserDefaults.standard.set(true, forKey: Self.firstSessionPromptKey)
-            presentSaveProgress()
+            pendingSaveProgressPrompt = .firstSession
         }
     }
 
@@ -215,16 +216,39 @@ final class AppModel {
     @MainActor
     func noteLinkedAccount() {
         showGuestSyncBanner = false
+        pendingSaveProgressPrompt = nil
         UserDefaults.standard.set(false, forKey: Self.guestBannerKey)
     }
 
     @MainActor
-    func noteUploadedRealDeck(isGuest: Bool, presentSaveProgress: () -> Void) {
+    func noteUploadedRealDeck(isGuest: Bool) {
         guard isGuest else { return }
         let sawFirstPrompt = UserDefaults.standard.bool(forKey: Self.firstSessionPromptKey)
         let sawUploadPrompt = UserDefaults.standard.bool(forKey: Self.uploadPromptKey)
         guard sawFirstPrompt, !sawUploadPrompt else { return }
-        UserDefaults.standard.set(true, forKey: Self.uploadPromptKey)
-        presentSaveProgress()
+        pendingSaveProgressPrompt = .firstUpload
     }
+
+    @MainActor
+    func markSaveProgressPromptPresented() {
+        switch pendingSaveProgressPrompt {
+        case .firstSession:
+            UserDefaults.standard.set(true, forKey: Self.firstSessionPromptKey)
+        case .firstUpload:
+            UserDefaults.standard.set(true, forKey: Self.uploadPromptKey)
+        case .none:
+            break
+        }
+        pendingSaveProgressPrompt = nil
+    }
+
+    @MainActor
+    func clearPendingSaveProgressPrompt() {
+        pendingSaveProgressPrompt = nil
+    }
+}
+
+enum SaveProgressPrompt: Equatable {
+    case firstSession
+    case firstUpload
 }

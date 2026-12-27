@@ -30,6 +30,8 @@ Guest fallback: `POST /v1/auth/guest`. Current user: `GET /v1/auth/me`. Account 
 
 When a signed-in guest upgrades to Apple or Google, send the current guest session as `Authorization: Bearer <guest_token>`. `POST /v1/auth/apple` and `POST /v1/auth/google` also accept an optional `guest_token` body field. `GET /v1/auth/google/start` accepts `guest_token` as a query parameter or Bearer header, stores the validated guest user id in the signed OAuth `state`, and migrates decks, sessions, and weaknesses in `GET /v1/auth/google/callback`. Missing, invalid, expired, or non-guest tokens are ignored and normal Apple/Google sign-in continues.
 
+Apple and Google auth responses include `guest_linked` (`bool`) and `linked_decks_count` (`int`). They are `false` and `0` when no guest was linked. The Google OAuth callback redirect carries the same values as `guest_linked` and `linked_decks_count` query parameters next to `token`.
+
 All `/v1/decks`, `/v1/materials`, `/v1/sessions`, and `/v1/weaknesses` routes require `Authorization: Bearer <access_token>`. `GET /health` stays public.
 
 ## Database

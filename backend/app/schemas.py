@@ -25,6 +25,8 @@ class AuthResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     user: UserOut
+    guest_linked: bool = False
+    linked_decks_count: int = 0
 
 
 class MeResponse(BaseModel):

@@ -120,7 +120,7 @@ struct AuthView: View {
         case .gate:
             return "60-second revision bursts from your notes"
         case .saveProgress:
-            return "Sign in with Apple or Google to keep this deck, your misses, and future rounds in sync."
+            return "Sign in with Apple or Google to sync future decks and save your progress across devices."
         }
     }
 

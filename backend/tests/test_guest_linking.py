@@ -128,6 +128,8 @@ def test_guest_links_to_new_apple_account(settings: Settings, sample_txt: Path) 
         assert linked.status_code == 200, linked.text
         assert linked.json()["user"]["provider"] == "apple"
         assert linked.json()["user"]["id"] != guest_user_id
+        assert linked.json()["guest_linked"] is True
+        assert linked.json()["linked_decks_count"] == 1
         apple_headers = {"Authorization": f"Bearer {linked.json()['access_token']}"}
         _assert_progress_owned_by(
             client,
@@ -156,6 +158,8 @@ def test_guest_links_to_existing_apple_account(settings: Settings, sample_txt: P
         )
         assert linked.status_code == 200, linked.text
         assert linked.json()["user"]["id"] == apple_user_id
+        assert linked.json()["guest_linked"] is True
+        assert linked.json()["linked_decks_count"] == 1
         merged_headers = {"Authorization": f"Bearer {linked.json()['access_token']}"}
         decks = client.get("/v1/decks", headers=merged_headers).json()["decks"]
         deck_ids = {deck["id"] for deck in decks}
@@ -182,12 +186,16 @@ def test_invalid_guest_token_does_not_block_apple_sign_in(settings: Settings) ->
         )
         assert ignored_invalid.status_code == 200, ignored_invalid.text
         assert ignored_invalid.json()["user"]["id"] == apple_user.json()["user"]["id"]
+        assert ignored_invalid.json()["guest_linked"] is False
+        assert ignored_invalid.json()["linked_decks_count"] == 0
 
         ignored_non_guest = client.post(
             "/v1/auth/apple",
             json={"identity_token": token, "guest_token": non_guest},
         )
         assert ignored_non_guest.status_code == 200, ignored_non_guest.text
+        assert ignored_non_guest.json()["guest_linked"] is False
+        assert ignored_non_guest.json()["linked_decks_count"] == 0
 
         db = Database(configured)
         guest = db.create_guest_user()
@@ -204,6 +212,8 @@ def test_invalid_guest_token_does_not_block_apple_sign_in(settings: Settings) ->
             headers={"Authorization": f"Bearer {expired_token}"},
         )
         assert ignored_expired.status_code == 200, ignored_expired.text
+        assert ignored_expired.json()["guest_linked"] is False
+        assert ignored_expired.json()["linked_decks_count"] == 0
         assert db.get_user(guest.id) is not None
 
 
@@ -227,6 +237,8 @@ def test_guest_links_to_new_and_existing_google_accounts(settings: Settings, sam
         progress = _seed_guest_progress(client, guest_headers, sample_txt)
         linked = client.post("/v1/auth/google", json={"id_token": token}, headers=guest_headers)
         assert linked.status_code == 200, linked.text
+        assert linked.json()["guest_linked"] is True
+        assert linked.json()["linked_decks_count"] == 1
         google_headers = {"Authorization": f"Bearer {linked.json()['access_token']}"}
         _assert_progress_owned_by(
             client,
@@ -245,6 +257,8 @@ def test_guest_links_to_new_and_existing_google_accounts(settings: Settings, sam
         )
         assert linked_existing.status_code == 200, linked_existing.text
         assert linked_existing.json()["user"]["id"] == linked.json()["user"]["id"]
+        assert linked_existing.json()["guest_linked"] is True
+        assert linked_existing.json()["linked_decks_count"] == 1
         merged = {"Authorization": f"Bearer {linked_existing.json()['access_token']}"}
         decks = {deck["id"] for deck in client.get("/v1/decks", headers=merged).json()["decks"]}
         assert progress["deck_id"] in decks
@@ -298,7 +312,10 @@ def test_google_oauth_carries_guest_user_in_state(settings: Settings, sample_txt
             follow_redirects=False,
         )
         assert callback.status_code == 302, callback.text
-        token = parse_qs(urlparse(callback.headers["location"]).query)["token"][0]
+        callback_query = parse_qs(urlparse(callback.headers["location"]).query)
+        assert callback_query["guest_linked"] == ["true"]
+        assert callback_query["linked_decks_count"] == ["1"]
+        token = callback_query["token"][0]
         google_headers = {"Authorization": f"Bearer {token}"}
         _assert_progress_owned_by(
             client,

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from app.auth import User
+from app.auth import OAuthSignInResult, User
 from app.config import Settings
 from app.db import (
     Dialect,
@@ -401,8 +401,10 @@ class Database:
         email: str | None,
         display_name: str | None,
         guest_user_id: str | None = None,
-    ) -> User:
+    ) -> OAuthSignInResult:
         now = iso()
+        guest_linked = False
+        linked_decks_count = 0
         with self.cursor() as cur:
             cur.execute(
                 "SELECT * FROM users WHERE provider = ? AND provider_sub = ?",
@@ -433,22 +435,31 @@ class Database:
                     (next_email, next_name, now, user_id),
                 )
             if guest_user_id:
-                self._migrate_guest_to_user(cur, guest_user_id, user_id)
+                guest_linked, linked_decks_count = self._migrate_guest_to_user(cur, guest_user_id, user_id)
             cur.execute("SELECT * FROM users WHERE id = ?", (user_id,))
             row = cur.fetchone()
         assert row is not None
-        return self._user_from_row(row)
+        return OAuthSignInResult(
+            user=self._user_from_row(row),
+            guest_linked=guest_linked,
+            linked_decks_count=linked_decks_count,
+        )
 
-    def _migrate_guest_to_user(self, cur: CompatCursor, guest_user_id: str, target_user_id: str) -> None:
+    def _migrate_guest_to_user(
+        self, cur: CompatCursor, guest_user_id: str, target_user_id: str
+    ) -> tuple[bool, int]:
         if guest_user_id == target_user_id:
-            return
+            return False, 0
         cur.execute("SELECT * FROM users WHERE id = ?", (guest_user_id,))
         guest_row = cur.fetchone()
         if guest_row is None:
-            return
+            return False, 0
         guest = self._user_from_row(guest_row)
         if guest.provider != "guest":
-            return
+            return False, 0
+        cur.execute("SELECT COUNT(*) AS deck_count FROM decks WHERE user_id = ?", (guest_user_id,))
+        count_row = cur.fetchone()
+        linked_decks_count = int(_row_mapping(count_row)["deck_count"]) if count_row is not None else 0
         cur.execute(
             "UPDATE decks SET user_id = ? WHERE user_id = ?",
             (target_user_id, guest_user_id),
@@ -464,6 +475,7 @@ class Database:
             (target_user_id, guest_user_id),
         )
         cur.execute("DELETE FROM users WHERE id = ? AND provider = 'guest'", (guest_user_id,))
+        return True, linked_decks_count
 
     def create_guest_user(self) -> User:
         return self.upsert_oauth_user(
