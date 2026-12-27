@@ -25,6 +25,12 @@ def test_openapi_includes_v1_endpoints(client: TestClient) -> None:
         "/v1/sessions/{session_id}/complete",
         "/v1/sessions/weaknesses",
         "/v1/weaknesses",
+        "/v1/auth/apple",
+        "/v1/auth/google",
+        "/v1/auth/google/start",
+        "/v1/auth/google/callback",
+        "/v1/auth/guest",
+        "/v1/auth/me",
     ]:
         assert path in paths
     components = schema.json()["components"]["schemas"]

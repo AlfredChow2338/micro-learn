@@ -37,6 +37,8 @@ export LLM_MODEL=deepseek-chat
 
 If `LLM_API_KEY` is unset, a deterministic local generator is used.
 
+User auth uses Sign in with Apple, Google OAuth, and a guest fallback. Set `AUTH_JWT_SECRET` in production. Apple and Google audience checks use `APPLE_CLIENT_ID` and `GOOGLE_CLIENT_ID`. The iOS Google browser flow also needs `GOOGLE_CLIENT_SECRET` and, optionally, `GOOGLE_REDIRECT_URI`. See `backend/README.md`.
+
 Generation traces are written as JSONL to `backend/traces/generation_traces.jsonl` (`TRACE_LOG_PATH` overrides the path).
 
 ### Tests and verification
@@ -74,6 +76,8 @@ open MicroLearn.xcodeproj
 ```
 
 Run the `MicroLearn` scheme on an iOS 17+ simulator. Debug and Release builds talk to `https://micro-learn-l9pa.onrender.com` by default. Override the URL from the Home settings gear when you want a local API.
+
+The app opens on a Duolingo-style sign-in screen: Continue with Apple, Continue with Google, or Continue as guest. Session tokens are stored in the Keychain. Sign in with Apple needs the `com.apple.developer.applesignin` entitlement from `ios/MicroLearn/MicroLearn.entitlements`. Google uses `ASWebAuthenticationSession` and the `microlearn://` URL scheme. Account deletion is in the Home settings sheet.
 
 ## Deploy for Free (Render / Cloudflare Tunnel) & TestFlight
 

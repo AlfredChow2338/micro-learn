@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @EnvironmentObject private var auth: AuthManager
 
     var body: some View {
         @Bindable var model = model
@@ -39,6 +40,7 @@ struct HomeView: View {
             .sheet(isPresented: $model.showAPIOverride) {
                 APIOverrideSheet()
                     .environment(model)
+                    .environmentObject(auth)
             }
             .sheet(isPresented: $model.showUpload) {
                 UploadSheetView()
@@ -372,45 +374,90 @@ private struct DuoDeckRowStyle: ButtonStyle {
 
 private struct APIOverrideSheet: View {
     @Environment(AppModel.self) private var model
+    @EnvironmentObject private var auth: AuthManager
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
 
     var body: some View {
         @Bindable var model = model
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("API base URL")
-                    .duoFont(26, weight: .heavy)
-                    .foregroundStyle(DuoTheme.eel)
-                Text("Used for TestFlight. Leave blank to fall back to Info.plist.")
-                    .duoFont(17, weight: .medium)
-                    .foregroundStyle(DuoTheme.wolf)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Account")
+                        .duoFont(26, weight: .heavy)
+                        .foregroundStyle(DuoTheme.eel)
 
-                DuoTextField(
-                    placeholder: "https://micro-learn-l9pa.onrender.com",
-                    text: $model.apiBaseURLDraft,
-                    keyboard: .URL
-                )
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                    if let user = auth.currentUser {
+                        DuoCardSurface {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(user.title)
+                                    .duoFont(20, weight: .heavy)
+                                    .foregroundStyle(DuoTheme.eel)
+                                if let email = user.email, !email.isEmpty, email != user.title {
+                                    Text(email)
+                                        .duoFont(15, weight: .medium)
+                                        .foregroundStyle(DuoTheme.wolf)
+                                }
+                                DuoPill(
+                                    text: user.provider.pillLabel,
+                                    fill: DuoTheme.macawBlueFill,
+                                    foreground: DuoTheme.macawBlue,
+                                    border: DuoTheme.macawBlue
+                                )
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                        }
+                    }
 
-                Button("Save") {
-                    model.applyAPIBaseURLOverride()
-                    Task { await model.refreshDecks() }
-                    dismiss()
+                    Text("API base URL")
+                        .duoFont(20, weight: .heavy)
+                        .foregroundStyle(DuoTheme.eel)
+                    Text("Used for TestFlight. Leave blank to fall back to Info.plist.")
+                        .duoFont(17, weight: .medium)
+                        .foregroundStyle(DuoTheme.wolf)
+
+                    DuoTextField(
+                        placeholder: "https://micro-learn-l9pa.onrender.com",
+                        text: $model.apiBaseURLDraft,
+                        keyboard: .URL
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                    Button("Save") {
+                        model.applyAPIBaseURLOverride()
+                        Task { await model.refreshDecks() }
+                        dismiss()
+                    }
+                    .buttonStyle(DuoButtonStyle(kind: .primary))
+
+                    Button("Reset") {
+                        model.apiBaseURLDraft = ""
+                        model.applyAPIBaseURLOverride()
+                        Task { await model.refreshDecks() }
+                        dismiss()
+                    }
+                    .buttonStyle(DuoButtonStyle(kind: .outline))
+
+                    Button("Sign out") {
+                        auth.signOut()
+                        dismiss()
+                    }
+                    .buttonStyle(DuoButtonStyle(kind: .danger))
+                    .accessibilityLabel("Sign out")
+
+                    Button("Delete account") {
+                        confirmDelete = true
+                    }
+                    .duoFont(16, weight: .heavy)
+                    .foregroundStyle(DuoTheme.cardinalRedText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+                    .accessibilityLabel("Delete account")
                 }
-                .buttonStyle(DuoButtonStyle(kind: .primary))
-
-                Button("Reset") {
-                    model.apiBaseURLDraft = ""
-                    model.applyAPIBaseURLOverride()
-                    Task { await model.refreshDecks() }
-                    dismiss()
-                }
-                .buttonStyle(DuoButtonStyle(kind: .outline))
-
-                Spacer()
+                .padding(DuoTheme.margin)
             }
-            .padding(DuoTheme.margin)
             .background(DuoTheme.snow.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -418,6 +465,17 @@ private struct APIOverrideSheet: View {
                         .duoFont(16, weight: .bold)
                         .foregroundStyle(DuoTheme.macawBlue)
                 }
+            }
+            .alert("Delete account?", isPresented: $confirmDelete) {
+                Button("Delete", role: .destructive) {
+                    Task {
+                        await auth.deleteAccount()
+                        dismiss()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This permanently deletes your decks, sessions, and weaknesses.")
             }
         }
         .presentationDetents([.medium, .large])
@@ -428,4 +486,5 @@ private struct APIOverrideSheet: View {
 #Preview("Home") {
     HomeView()
         .environment(AppModel())
+        .environmentObject(AuthManager())
 }

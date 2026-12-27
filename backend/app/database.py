@@ -6,14 +6,27 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from app.auth import User
 from app.config import Settings
 
 _lock = threading.RLock()
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    provider_sub TEXT NOT NULL,
+    email TEXT,
+    display_name TEXT,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT NOT NULL,
+    UNIQUE (provider, provider_sub)
+);
+
 CREATE TABLE IF NOT EXISTS decks (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -23,7 +36,8 @@ CREATE TABLE IF NOT EXISTS decks (
     error_message TEXT,
     stored_path TEXT,
     extracted_text TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    user_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS cards (
@@ -48,7 +62,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     started_at TEXT NOT NULL,
     completed_at TEXT,
     elapsed_seconds REAL,
-    retry_of_session_id TEXT
+    retry_of_session_id TEXT,
+    user_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS session_answers (
@@ -73,6 +88,7 @@ CREATE TABLE IF NOT EXISTS weaknesses (
     last_missed_at TEXT,
     resolved INTEGER NOT NULL DEFAULT 0,
     resolved_at TEXT,
+    user_id TEXT,
     FOREIGN KEY (card_id) REFERENCES cards(id),
     FOREIGN KEY (deck_id) REFERENCES decks(id)
 );
@@ -103,6 +119,19 @@ def new_id() -> str:
     return str(uuid4())
 
 
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {str(row[1]) for row in rows}
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table,),
+    ).fetchone()
+    return row is not None
+
+
 class Database:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -126,21 +155,40 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_cards_topic ON cards(topic);
                 CREATE INDEX IF NOT EXISTS idx_weaknesses_open ON weaknesses(resolved, miss_count, last_missed_at);
                 CREATE INDEX IF NOT EXISTS idx_weaknesses_deck ON weaknesses(deck_id, resolved);
+                CREATE INDEX IF NOT EXISTS idx_decks_user ON decks(user_id);
+                CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+                CREATE INDEX IF NOT EXISTS idx_weaknesses_user ON weaknesses(user_id, resolved);
+                CREATE INDEX IF NOT EXISTS idx_users_provider ON users(provider, provider_sub);
                 """
             )
             conn.commit()
 
     def _migrate(self, conn: sqlite3.Connection) -> None:
-        card_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(cards)")}
-        if "topic" not in card_columns:
-            conn.execute("ALTER TABLE cards ADD COLUMN topic TEXT NOT NULL DEFAULT 'General'")
-        conn.execute(
+        conn.executescript(
             """
-            UPDATE cards
-            SET topic = 'General'
-            WHERE topic IS NULL OR TRIM(topic) = ''
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                provider_sub TEXT NOT NULL,
+                email TEXT,
+                display_name TEXT,
+                created_at TEXT NOT NULL,
+                last_login_at TEXT NOT NULL,
+                UNIQUE (provider, provider_sub)
+            );
             """
         )
+        if _table_exists(conn, "cards"):
+            card_columns = _table_columns(conn, "cards")
+            if "topic" not in card_columns:
+                conn.execute("ALTER TABLE cards ADD COLUMN topic TEXT NOT NULL DEFAULT 'General'")
+            conn.execute(
+                """
+                UPDATE cards
+                SET topic = 'General'
+                WHERE topic IS NULL OR TRIM(topic) = ''
+                """
+            )
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS weaknesses (
@@ -151,6 +199,7 @@ class Database:
                 last_missed_at TEXT,
                 resolved INTEGER NOT NULL DEFAULT 0,
                 resolved_at TEXT,
+                user_id TEXT,
                 FOREIGN KEY (card_id) REFERENCES cards(id),
                 FOREIGN KEY (deck_id) REFERENCES decks(id)
             );
@@ -159,6 +208,9 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_weaknesses_deck ON weaknesses(deck_id, resolved);
             """
         )
+        for table in ("decks", "sessions", "weaknesses"):
+            if _table_exists(conn, table) and "user_id" not in _table_columns(conn, table):
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT")
 
     @contextmanager
     def cursor(self) -> Iterator[sqlite3.Cursor]:
@@ -174,6 +226,115 @@ class Database:
             finally:
                 conn.close()
 
+    def _user_from_row(self, row: sqlite3.Row | dict[str, Any]) -> User:
+        data = dict(row)
+        return User(
+            id=str(data["id"]),
+            provider=str(data["provider"]),
+            provider_sub=str(data["provider_sub"]),
+            email=str(data["email"]) if data.get("email") else None,
+            display_name=str(data["display_name"]) if data.get("display_name") else None,
+            created_at=str(data["created_at"]),
+            last_login_at=str(data["last_login_at"]),
+        )
+
+    def get_user(self, user_id: str) -> User | None:
+        with self.cursor() as cur:
+            cur.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+            row = cur.fetchone()
+        return self._user_from_row(row) if row else None
+
+    def get_user_by_provider(self, provider: str, provider_sub: str) -> User | None:
+        with self.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM users WHERE provider = ? AND provider_sub = ?",
+                (provider, provider_sub),
+            )
+            row = cur.fetchone()
+        return self._user_from_row(row) if row else None
+
+    def upsert_oauth_user(
+        self,
+        *,
+        provider: str,
+        provider_sub: str,
+        email: str | None,
+        display_name: str | None,
+    ) -> User:
+        now = iso()
+        existing = self.get_user_by_provider(provider, provider_sub)
+        if existing is None:
+            user_id = new_id()
+            with self.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO users (
+                        id, provider, provider_sub, email, display_name, created_at, last_login_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (user_id, provider, provider_sub, email, display_name, now, now),
+                )
+            user = self.get_user(user_id)
+            assert user is not None
+            return user
+        next_email = email if email else existing.email
+        next_name = display_name if display_name else existing.display_name
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE users
+                SET email = ?, display_name = ?, last_login_at = ?
+                WHERE id = ?
+                """,
+                (next_email, next_name, now, existing.id),
+            )
+        user = self.get_user(existing.id)
+        assert user is not None
+        return user
+
+    def create_guest_user(self) -> User:
+        return self.upsert_oauth_user(
+            provider="guest",
+            provider_sub=new_id(),
+            email=None,
+            display_name="Guest",
+        )
+
+    def delete_user(self, user_id: str) -> None:
+        stored_paths: list[str] = []
+        with self.cursor() as cur:
+            cur.execute("SELECT id, stored_path FROM decks WHERE user_id = ?", (user_id,))
+            decks = [dict(row) for row in cur.fetchall()]
+            deck_ids = [str(deck["id"]) for deck in decks]
+            stored_paths = [str(deck["stored_path"]) for deck in decks if deck.get("stored_path")]
+            cur.execute("SELECT id FROM sessions WHERE user_id = ?", (user_id,))
+            session_ids = [str(row["id"]) for row in cur.fetchall()]
+            if session_ids:
+                placeholders = ",".join("?" for _ in session_ids)
+                cur.execute(
+                    f"DELETE FROM session_answers WHERE session_id IN ({placeholders})",
+                    tuple(session_ids),
+                )
+            cur.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            if deck_ids:
+                placeholders = ",".join("?" for _ in deck_ids)
+                cur.execute(
+                    f"DELETE FROM weaknesses WHERE deck_id IN ({placeholders}) OR user_id = ?",
+                    (*deck_ids, user_id),
+                )
+                cur.execute(
+                    f"DELETE FROM cards WHERE deck_id IN ({placeholders})",
+                    tuple(deck_ids),
+                )
+            else:
+                cur.execute("DELETE FROM weaknesses WHERE user_id = ?", (user_id,))
+            cur.execute("DELETE FROM decks WHERE user_id = ?", (user_id,))
+            cur.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        for stored in stored_paths:
+            path = Path(stored)
+            if path.exists() and path.is_file():
+                path.unlink()
+
     def create_deck(
         self,
         *,
@@ -181,6 +342,7 @@ class Database:
         source_filename: str,
         source_type: str,
         stored_path: str | None,
+        user_id: str,
     ) -> dict[str, Any]:
         deck_id = new_id()
         created_at = iso()
@@ -189,26 +351,31 @@ class Database:
                 """
                 INSERT INTO decks (
                     id, title, source_filename, source_type, status,
-                    error_message, stored_path, extracted_text, created_at
-                ) VALUES (?, ?, ?, ?, 'processing', NULL, ?, NULL, ?)
+                    error_message, stored_path, extracted_text, created_at, user_id
+                ) VALUES (?, ?, ?, ?, 'processing', NULL, ?, NULL, ?, ?)
                 """,
-                (deck_id, title, source_filename, source_type, stored_path, created_at),
+                (deck_id, title, source_filename, source_type, stored_path, created_at, user_id),
             )
         deck = self.get_deck(deck_id)
         assert deck is not None
         return deck
 
-    def get_deck(self, deck_id: str) -> dict[str, Any] | None:
+    def get_deck(self, deck_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+        query = DECK_SELECT + " WHERE d.id = ?"
+        params: tuple[Any, ...] = (deck_id,)
+        if user_id is not None:
+            query += " AND d.user_id = ?"
+            params = (deck_id, user_id)
         with self.cursor() as cur:
-            cur.execute(DECK_SELECT + " WHERE d.id = ?", (deck_id,))
+            cur.execute(query, params)
             row = cur.fetchone()
         if row is None:
             return None
         return self._deck_out(dict(row))
 
-    def list_decks(self) -> list[dict[str, Any]]:
+    def list_decks(self, user_id: str) -> list[dict[str, Any]]:
         with self.cursor() as cur:
-            cur.execute(DECK_SELECT + " ORDER BY d.created_at DESC")
+            cur.execute(DECK_SELECT + " WHERE d.user_id = ? ORDER BY d.created_at DESC", (user_id,))
             rows = [dict(r) for r in cur.fetchall()]
         return [self._deck_out(row) for row in rows]
 
@@ -225,6 +392,7 @@ class Database:
             "error_message": row["error_message"],
             "stored_path": row["stored_path"],
             "extracted_text": row["extracted_text"],
+            "user_id": row.get("user_id"),
         }
 
     def mark_deck_ready(self, deck_id: str, extracted_text: str, title: str | None = None) -> None:
@@ -288,19 +456,22 @@ class Database:
             return None
         return self._card_out(dict(row))
 
-    def list_ready_cards(self, deck_id: str | None = None) -> list[dict[str, Any]]:
+    def list_ready_cards(self, deck_id: str | None = None, user_id: str | None = None) -> list[dict[str, Any]]:
         query = """
             SELECT c.* FROM cards c
             JOIN decks d ON d.id = c.deck_id
             WHERE d.status = 'ready'
         """
-        params: tuple[Any, ...] = ()
+        params: list[Any] = []
+        if user_id is not None:
+            query += " AND d.user_id = ?"
+            params.append(user_id)
         if deck_id:
             query += " AND c.deck_id = ?"
-            params = (deck_id,)
+            params.append(deck_id)
         query += " ORDER BY c.due DESC, c.priority DESC, COALESCE(c.last_seen_at, '') ASC"
         with self.cursor() as cur:
-            cur.execute(query, params)
+            cur.execute(query, tuple(params))
             rows = [dict(r) for r in cur.fetchall()]
         return [self._card_out(row) for row in rows]
 
@@ -319,6 +490,7 @@ class Database:
         deck_title: str,
         card_ids: list[str],
         retry_of_session_id: str | None = None,
+        user_id: str,
     ) -> dict[str, Any]:
         session_id = new_id()
         started_at = iso()
@@ -326,8 +498,8 @@ class Database:
             cur.execute(
                 """
                 INSERT INTO sessions (
-                    id, deck_id, deck_title, card_ids_json, started_at, retry_of_session_id
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    id, deck_id, deck_title, card_ids_json, started_at, retry_of_session_id, user_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -336,15 +508,21 @@ class Database:
                     json.dumps(card_ids),
                     started_at,
                     retry_of_session_id,
+                    user_id,
                 ),
             )
         session = self.get_session(session_id)
         assert session is not None
         return session
 
-    def get_session(self, session_id: str) -> dict[str, Any] | None:
+    def get_session(self, session_id: str, user_id: str | None = None) -> dict[str, Any] | None:
+        query = "SELECT * FROM sessions WHERE id = ?"
+        params: tuple[Any, ...] = (session_id,)
+        if user_id is not None:
+            query += " AND user_id = ?"
+            params = (session_id, user_id)
         with self.cursor() as cur:
-            cur.execute("SELECT * FROM sessions WHERE id = ?", (session_id,))
+            cur.execute(query, params)
             row = cur.fetchone()
         if row is None:
             return None
@@ -363,6 +541,7 @@ class Database:
         correct_answer: str,
         deck_id: str,
         your_answer: str,
+        user_id: str,
     ) -> None:
         now = iso()
         with self.cursor() as cur:
@@ -421,17 +600,18 @@ class Database:
                     """
                     INSERT INTO weaknesses (
                         card_id, deck_id, miss_count, last_wrong_answer,
-                        last_missed_at, resolved, resolved_at
-                    ) VALUES (?, ?, 1, ?, ?, 0, NULL)
+                        last_missed_at, resolved, resolved_at, user_id
+                    ) VALUES (?, ?, 1, ?, ?, 0, NULL, ?)
                     ON CONFLICT(card_id) DO UPDATE SET
                         miss_count = miss_count + 1,
                         last_wrong_answer = excluded.last_wrong_answer,
                         last_missed_at = excluded.last_missed_at,
                         resolved = 0,
                         resolved_at = NULL,
-                        deck_id = excluded.deck_id
+                        deck_id = excluded.deck_id,
+                        user_id = excluded.user_id
                     """,
-                    (card_id, deck_id, your_answer, now),
+                    (card_id, deck_id, your_answer, now, user_id),
                 )
 
     def get_answer(self, session_id: str, card_id: str) -> dict[str, Any] | None:
@@ -489,6 +669,7 @@ class Database:
         *,
         deck_id: str | None = None,
         topic: str | None = None,
+        user_id: str | None = None,
     ) -> list[dict[str, Any]]:
         query = """
             SELECT
@@ -507,6 +688,9 @@ class Database:
             WHERE w.resolved = 0
         """
         params: list[Any] = []
+        if user_id is not None:
+            query += " AND d.user_id = ?"
+            params.append(user_id)
         if deck_id:
             query += " AND w.deck_id = ?"
             params.append(deck_id)

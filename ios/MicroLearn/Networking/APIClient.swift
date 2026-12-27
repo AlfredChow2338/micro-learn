@@ -2,6 +2,7 @@ import Foundation
 
 enum APIClientError: LocalizedError {
     case invalidURL
+    case unauthorized(String)
     case badStatus(Int, String)
     case decoding(Error)
     case transport(Error)
@@ -10,6 +11,8 @@ enum APIClientError: LocalizedError {
         switch self {
         case .invalidURL:
             return "The API URL is invalid."
+        case .unauthorized(let message):
+            return message
         case .badStatus(_, let message):
             return message
         case .decoding:
@@ -53,15 +56,22 @@ enum APIConfig {
     }
 }
 
-final class APIClient {
+final class APIClient: @unchecked Sendable {
     var baseURL: URL
+    var onUnauthorized: (@Sendable () -> Void)?
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
+    private let tokenProvider: @Sendable () -> String?
 
-    init(baseURL: URL = APIConfig.resolvedBaseURL(), session: URLSession = .shared) {
+    init(
+        baseURL: URL = APIConfig.resolvedBaseURL(),
+        session: URLSession = .shared,
+        tokenProvider: @escaping @Sendable () -> String? = { KeychainStore.readAccessToken() }
+    ) {
         self.baseURL = baseURL
         self.session = session
+        self.tokenProvider = tokenProvider
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         self.decoder = decoder
@@ -76,7 +86,50 @@ final class APIClient {
     }
 
     func health() async throws -> HealthResponse {
-        try await get("/health")
+        try await get("/health", authenticated: false)
+    }
+
+    func signInWithApple(identityToken: String, fullName: String?, email: String?) async throws -> AuthResponse {
+        let body = AppleAuthRequest(identityToken: identityToken, fullName: fullName, email: email)
+        return try await post("/v1/auth/apple", body: body, authenticated: false)
+    }
+
+    func signInAsGuest() async throws -> AuthResponse {
+        try await post("/v1/auth/guest", body: Optional<String>.none, authenticated: false)
+    }
+
+    func fetchMe() async throws -> UserProfile {
+        let response: MeResponse = try await get("/v1/auth/me")
+        return response.user
+    }
+
+    func deleteAccount() async throws {
+        try await delete("/v1/auth/me")
+    }
+
+    func googleStartURL(appRedirect: String = "microlearn://auth/callback") -> URL {
+        let start = URL(string: "/v1/auth/google/start", relativeTo: baseURL)?.absoluteURL
+            ?? baseURL.appendingPathComponent("v1/auth/google/start")
+        var components = URLComponents(url: start, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "app_redirect", value: appRedirect)]
+        return components?.url ?? start
+    }
+
+    func ensureGoogleOAuthConfigured() async throws {
+        let url = googleStartURL()
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 30
+        let (_, response) = try await session.data(for: request, delegate: RedirectBlockingDelegate.shared)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIClientError.badStatus(-1, "No HTTP response")
+        }
+        if http.statusCode == 503 {
+            throw APIClientError.badStatus(503, "Google sign-in is not configured on the server yet.")
+        }
+        if !(200..<400).contains(http.statusCode) {
+            throw APIClientError.badStatus(http.statusCode, "Google sign-in is unavailable right now.")
+        }
     }
 
     func listDecks() async throws -> [Deck] {
@@ -152,13 +205,13 @@ final class APIClient {
         return try await post("/v1/sessions/weaknesses", body: body)
     }
 
-    private func get<T: Decodable>(_ path: String) async throws -> T {
-        let request = try makeRequest(path: path, method: "GET")
+    private func get<T: Decodable>(_ path: String, authenticated: Bool = true) async throws -> T {
+        let request = try makeRequest(path: path, method: "GET", authenticated: authenticated)
         return try await send(request)
     }
 
-    private func post<T: Decodable, Body: Encodable>(_ path: String, body: Body?) async throws -> T {
-        var request = try makeRequest(path: path, method: "POST")
+    private func post<T: Decodable, Body: Encodable>(_ path: String, body: Body?, authenticated: Bool = true) async throws -> T {
+        var request = try makeRequest(path: path, method: "POST", authenticated: authenticated)
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try encoder.encode(body)
@@ -169,6 +222,11 @@ final class APIClient {
         return try await send(request)
     }
 
+    private func delete(_ path: String) async throws {
+        let request = try makeRequest(path: path, method: "DELETE", authenticated: true)
+        let _: EmptyResponse = try await send(request, allowEmpty: true)
+    }
+
     private func uploadMultipart(
         fileData: Data?,
         filename: String?,
@@ -177,7 +235,7 @@ final class APIClient {
         text: String?
     ) async throws -> Deck {
         let boundary = "Boundary-\(UUID().uuidString)"
-        var request = try makeRequest(path: "/v1/materials", method: "POST")
+        var request = try makeRequest(path: "/v1/materials", method: "POST", authenticated: true)
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
         var body = Data()
@@ -207,17 +265,20 @@ final class APIClient {
         return data
     }
 
-    private func makeRequest(path: String, method: String) throws -> URLRequest {
+    private func makeRequest(path: String, method: String, authenticated: Bool) throws -> URLRequest {
         guard let url = URL(string: path, relativeTo: baseURL) else {
             throw APIClientError.invalidURL
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 30
+        if authenticated, let token = tokenProvider(), !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         return request
     }
 
-    private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+    private func send<T: Decodable>(_ request: URLRequest, allowEmpty: Bool = false) async throws -> T {
         let data: Data
         let response: URLResponse
         do {
@@ -228,11 +289,22 @@ final class APIClient {
         guard let http = response as? HTTPURLResponse else {
             throw APIClientError.badStatus(-1, "No HTTP response")
         }
+        if http.statusCode == 401 {
+            onUnauthorized?()
+            let message = (try? decoder.decode(APIErrorBody.self, from: data))?.detail
+                ?? "Please sign in again."
+            throw APIClientError.unauthorized(message)
+        }
         guard (200..<300).contains(http.statusCode) else {
             let message = (try? decoder.decode(APIErrorBody.self, from: data))?.detail
                 ?? String(data: data, encoding: .utf8)
                 ?? "Request failed"
             throw APIClientError.badStatus(http.statusCode, message)
+        }
+        if allowEmpty && (data.isEmpty || http.statusCode == 204) {
+            if T.self == EmptyResponse.self, let empty = EmptyResponse() as? T {
+                return empty
+            }
         }
         do {
             return try decoder.decode(T.self, from: data)
@@ -247,5 +319,21 @@ final class APIClient {
         case "png": return "image/png"
         default: return "text/plain"
         }
+    }
+}
+
+private struct EmptyResponse: Decodable {}
+
+private final class RedirectBlockingDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static let shared = RedirectBlockingDelegate()
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }

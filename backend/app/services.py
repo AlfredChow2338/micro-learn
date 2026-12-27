@@ -102,13 +102,13 @@ def process_deck(db: Database, settings: Settings, deck_id: str, pasted_text: st
         db.mark_deck_failed(deck_id, str(exc))
 
 
-def create_session(db: Database, settings: Settings, body: CreateSessionRequest) -> SessionOut:
+def create_session(db: Database, settings: Settings, body: CreateSessionRequest, user_id: str) -> SessionOut:
     retry_id = body.retry_missed_from_session_id
     deck_id = body.deck_id
     card_count = body.card_count or settings.default_session_cards
 
     if retry_id:
-        previous = db.get_session(retry_id)
+        previous = db.get_session(retry_id, user_id=user_id)
         if previous is None:
             raise HTTPException(status_code=404, detail="Session not found")
         missed = db.missed_cards_for_session(retry_id)
@@ -119,18 +119,18 @@ def create_session(db: Database, settings: Settings, body: CreateSessionRequest)
         deck_id = previous["deck_id"]
     else:
         if deck_id:
-            deck = db.get_deck(deck_id)
+            deck = db.get_deck(deck_id, user_id=user_id)
             if deck is None:
                 raise HTTPException(status_code=404, detail="Deck not found")
             if deck["status"] != "ready":
                 raise HTTPException(status_code=409, detail="Deck is not ready")
             deck_title = deck["title"]
         else:
-            ready = [d for d in db.list_decks() if d["status"] == "ready"]
+            ready = [d for d in db.list_decks(user_id) if d["status"] == "ready"]
             if not ready:
                 raise HTTPException(status_code=400, detail="No ready decks available")
             deck_title = ready[0]["title"] if len(ready) == 1 else "Mixed review"
-        selected = db.list_ready_cards(deck_id)[:card_count]
+        selected = db.list_ready_cards(deck_id, user_id=user_id)[:card_count]
         if not selected:
             raise HTTPException(status_code=400, detail="No cards available for a session")
 
@@ -139,6 +139,7 @@ def create_session(db: Database, settings: Settings, body: CreateSessionRequest)
         deck_title=deck_title,
         card_ids=[card["id"] for card in selected],
         retry_of_session_id=retry_id,
+        user_id=user_id,
     )
     return SessionOut(
         session_id=session["id"],
@@ -147,18 +148,18 @@ def create_session(db: Database, settings: Settings, body: CreateSessionRequest)
     )
 
 
-def create_weakness_session(db: Database, body: WeaknessSessionRequest) -> SessionOut:
+def create_weakness_session(db: Database, body: WeaknessSessionRequest, user_id: str) -> SessionOut:
     deck_id = body.deck_id
     topic = sanitize_topic(body.topic) if body.topic and body.topic.strip() else None
     if deck_id:
-        deck = db.get_deck(deck_id)
+        deck = db.get_deck(deck_id, user_id=user_id)
         if deck is None:
             raise HTTPException(status_code=404, detail="Deck not found")
         deck_title = str(deck["title"])
     else:
         deck_title = "Weakness review"
 
-    weaknesses = db.list_unresolved_weaknesses(deck_id=deck_id, topic=topic)
+    weaknesses = db.list_unresolved_weaknesses(deck_id=deck_id, topic=topic, user_id=user_id)
     if not weaknesses:
         raise HTTPException(status_code=400, detail="No unresolved weaknesses to revise")
 
@@ -172,7 +173,7 @@ def create_weakness_session(db: Database, body: WeaknessSessionRequest) -> Sessi
         raise HTTPException(status_code=400, detail="No unresolved weaknesses to revise")
 
     if deck_id is None and len({card["deck_id"] for card in selected}) == 1:
-        only_deck = db.get_deck(str(selected[0]["deck_id"]))
+        only_deck = db.get_deck(str(selected[0]["deck_id"]), user_id=user_id)
         if only_deck is not None:
             deck_title = str(only_deck["title"])
             deck_id = str(only_deck["id"])
@@ -183,6 +184,7 @@ def create_weakness_session(db: Database, body: WeaknessSessionRequest) -> Sessi
         deck_id=deck_id,
         deck_title=deck_title,
         card_ids=[card["id"] for card in selected],
+        user_id=user_id,
     )
     return SessionOut(
         session_id=session["id"],
@@ -249,8 +251,8 @@ def format_user_answer(payload: dict[str, Any], answer: dict[str, Any] | None) -
     return str(rating or "")
 
 
-def grade_answer(db: Database, session_id: str, body: AnswerRequest) -> AnswerResponse:
-    session = db.get_session(session_id)
+def grade_answer(db: Database, session_id: str, body: AnswerRequest, user_id: str) -> AnswerResponse:
+    session = db.get_session(session_id, user_id=user_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
     if session.get("completed_at"):
@@ -297,6 +299,7 @@ def grade_answer(db: Database, session_id: str, body: AnswerRequest) -> AnswerRe
         correct_answer=correct_answer,
         deck_id=str(card["deck_id"]),
         your_answer=your_answer,
+        user_id=user_id,
     )
     return AnswerResponse(
         is_correct=is_correct,
@@ -305,8 +308,8 @@ def grade_answer(db: Database, session_id: str, body: AnswerRequest) -> AnswerRe
     )
 
 
-def complete_session(db: Database, session_id: str) -> SessionCompleteResponse:
-    session = db.get_session(session_id)
+def complete_session(db: Database, session_id: str, user_id: str) -> SessionCompleteResponse:
+    session = db.get_session(session_id, user_id=user_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
 
@@ -375,12 +378,12 @@ def complete_session(db: Database, session_id: str) -> SessionCompleteResponse:
     )
 
 
-def list_weaknesses(db: Database, deck_id: str | None = None) -> WeaknessesResponse:
+def list_weaknesses(db: Database, user_id: str, deck_id: str | None = None) -> WeaknessesResponse:
     if deck_id:
-        deck = db.get_deck(deck_id)
+        deck = db.get_deck(deck_id, user_id=user_id)
         if deck is None:
             raise HTTPException(status_code=404, detail="Deck not found")
-    rows = db.list_unresolved_weaknesses(deck_id=deck_id)
+    rows = db.list_unresolved_weaknesses(deck_id=deck_id, user_id=user_id)
     items: list[WeaknessItem] = []
     topic_stats: dict[str, dict[str, int]] = {}
     for row in rows:

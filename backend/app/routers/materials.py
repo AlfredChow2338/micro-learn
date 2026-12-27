@@ -1,7 +1,8 @@
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 
+from app.auth import User, get_current_user
 from app.routers.decks import public_deck
 from app.schemas import DeckOut
 from app.services import detect_source_type, process_deck
@@ -16,6 +17,7 @@ async def upload_material(
     file: UploadFile | None = File(default=None),
     title: str | None = Form(default=None),
     text: str | None = Form(default=None),
+    user: User = Depends(get_current_user),
 ) -> DeckOut:
     db = request.app.state.db
     settings = request.app.state.settings
@@ -44,6 +46,7 @@ async def upload_material(
             source_filename=source_filename,
             source_type=source_type,
             stored_path=None,
+            user_id=user.id,
         )
         dest = settings.uploads_dir / f"{deck['id']}{suffix}"
         dest.write_bytes(data)
@@ -62,6 +65,7 @@ async def upload_material(
             source_filename=source_filename,
             source_type=source_type,
             stored_path=None,
+            user_id=user.id,
         )
         dest = settings.uploads_dir / f"{deck['id']}.txt"
         dest.write_text(pasted or "", encoding="utf-8")

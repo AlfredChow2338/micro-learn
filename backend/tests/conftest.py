@@ -68,14 +68,24 @@ def settings(tmp_path: Path) -> Settings:
         microlearn_data_dir=tmp_path / "data",
         llm_api_key=None,
         trace_log_path=tmp_path / "traces" / "generation_traces.jsonl",
+        auth_jwt_secret="test-auth-jwt-secret-32bytes-min",
     )
 
 
 @pytest.fixture
-def client(settings: Settings) -> Iterator[TestClient]:
+def anon_client(settings: Settings) -> Iterator[TestClient]:
     app = create_app(settings)
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def client(anon_client: TestClient) -> TestClient:
+    response = anon_client.post("/v1/auth/guest")
+    assert response.status_code == 200, response.text
+    token = response.json()["access_token"]
+    anon_client.headers["Authorization"] = f"Bearer {token}"
+    return anon_client
 
 
 @pytest.fixture
