@@ -652,6 +652,7 @@ private struct APIOverrideSheet: View {
                     }
                     .buttonStyle(DuoButtonStyle(kind: .danger))
                     .accessibilityLabel("Sign out")
+                    .accessibilityIdentifier("settings.signOut")
 
                     Button("Delete account") {
                         confirmDelete = true

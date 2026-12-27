@@ -12,6 +12,16 @@ enum UITestApp {
         XCTAssertTrue(app.staticTexts["home.title"].waitForExistence(timeout: timeout))
     }
 
+    static func reveal(_ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 4) {
+        if !element.waitForExistence(timeout: min(timeout, 2)) {
+            app.swipeUp()
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: timeout))
+        if !element.isHittable {
+            app.swipeUp()
+        }
+    }
+
     static func answerCurrentCard(_ app: XCUIApplication) {
         if app.buttons["session.concept.gotIt"].waitForExistence(timeout: 2) {
             app.buttons["session.concept.gotIt"].tap()

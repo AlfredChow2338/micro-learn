@@ -13,8 +13,9 @@ final class MicroLearnE2ETests: XCTestCase {
         XCTAssertTrue(app.buttons["home.uploadNotes"].exists)
 
         app.buttons["home.settings"].tap()
-        XCTAssertTrue(app.buttons["Sign out"].waitForExistence(timeout: 4))
-        app.buttons["Sign out"].tap()
+        let signOut = app.buttons["settings.signOut"]
+        UITestApp.reveal(signOut, in: app)
+        signOut.tap()
 
         XCTAssertTrue(app.staticTexts["auth.title"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["auth.apple"].exists)
