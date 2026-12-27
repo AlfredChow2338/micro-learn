@@ -39,7 +39,7 @@ struct UploadSheetView: View {
                             .foregroundStyle(DuoTheme.hare)
                             .frame(width: 44, height: 44)
                     }
-                    .disabled(isUploading)
+                    .accessibilityIdentifier("upload.cancelButton")
                     .accessibilityLabel("Close")
                 }
                 ToolbarItem(placement: .principal) {
@@ -60,7 +60,6 @@ struct UploadSheetView: View {
             }
         }
         .presentationDetents([.large])
-        .interactiveDismissDisabled(isUploading)
     }
 
     private var formView: some View {
@@ -131,7 +130,17 @@ struct UploadSheetView: View {
                 }
                 .buttonStyle(DuoButtonStyle(kind: .primary))
                 .disabled(pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isUploading)
+                .accessibilityIdentifier("upload.submitButton")
                 .accessibilityLabel("Upload paste")
+
+                Button("Cancel") {
+                    dismiss()
+                }
+                .duoFont(16, weight: .heavy)
+                .foregroundStyle(DuoTheme.macawBlue)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("upload.cancelButton")
+                .accessibilityLabel("Cancel upload")
             }
             .padding(DuoTheme.margin)
         }
@@ -150,6 +159,13 @@ struct UploadSheetView: View {
                 .multilineTextAlignment(.center)
             DuoProgressBar(progress: uploadProgress)
                 .padding(.horizontal, 24)
+            Button("Cancel") {
+                dismiss()
+            }
+            .duoFont(16, weight: .heavy)
+            .foregroundStyle(DuoTheme.macawBlue)
+            .accessibilityIdentifier("upload.cancelButton")
+            .accessibilityLabel("Cancel upload")
             Spacer()
         }
         .padding(DuoTheme.margin)
@@ -245,15 +261,48 @@ struct UploadSheetView: View {
         uploadProgress = 0.18
         defer { isUploading = false }
         do {
-            await auth.establishGuestSession()
+            try await withTimeout(seconds: 8) {
+                await auth.establishGuestSession()
+            }
+            if !auth.hasAccessToken {
+                throw APIClientError.transport(
+                    NSError(
+                        domain: "MicroLearn",
+                        code: -1009,
+                        userInfo: [NSLocalizedDescriptionKey: "You're offline. Reconnect and try uploading again."]
+                    )
+                )
+            }
             _ = try await work()
             uploadProgress = 1
             await model.refreshDecks()
             model.noteUploadedRealDeck(isGuest: auth.isGuest)
+            model.analytics.track(.uploadSucceeded)
             try? await Task.sleep(for: .milliseconds(450))
             dismiss()
         } catch {
+            model.analytics.track(.uploadFailed, properties: ["reason": error.localizedDescription])
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func withTimeout(seconds: Double, work: @escaping @MainActor () async -> Void) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                await work()
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                throw APIClientError.transport(
+                    NSError(
+                        domain: "MicroLearn",
+                        code: -1001,
+                        userInfo: [NSLocalizedDescriptionKey: "The study server took too long. You can cancel and retry."]
+                    )
+                )
+            }
+            try await group.next()
+            group.cancelAll()
         }
     }
 

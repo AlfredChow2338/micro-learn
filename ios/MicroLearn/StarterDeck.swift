@@ -27,17 +27,18 @@ enum StarterDeck {
         sessionId.hasPrefix(sessionPrefix)
     }
 
-    static func makeSession(cardIds: [String]? = nil) -> SessionPayload {
+    static func makeSession(cardIds: [String]? = nil, shuffled: Bool = false) -> SessionPayload {
         let selected: [StarterCard]
         if let cardIds, !cardIds.isEmpty {
             selected = cards.filter { cardIds.contains($0.id) }
         } else {
             selected = cards
         }
+        let ordered = shuffled ? selected.shuffled() : selected
         return SessionPayload(
             sessionId: "\(sessionPrefix)\(UUID().uuidString)",
             deckTitle: title,
-            cards: selected.map(\.exercise)
+            cards: ordered.map(\.exercise)
         )
     }
 

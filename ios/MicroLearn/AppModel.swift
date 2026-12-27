@@ -20,8 +20,17 @@ final class AppModel {
     var localSessionStartedAt: Date?
     var showGuestSyncBanner = false
     var pendingSaveProgressPrompt: SaveProgressPrompt?
+    var stats: HabitStats?
+    var lastSessionDeckId: String?
+    var lastSessionWasStarter = false
+    var showReminderPrompt = false
+    var guestLinkToast: String?
+    var reminderManager = ReminderManager()
+    var streakBeforeSession = 0
+    var dailyGoalMetBeforeSession = false
 
     let api: APIClient
+    let analytics: AnalyticsTracker
 
     private static let firstSessionPromptKey = "activation.shownFirstSessionSavePrompt"
     private static let uploadPromptKey = "activation.shownUploadSavePrompt"
@@ -29,6 +38,7 @@ final class AppModel {
 
     init(api: APIClient = APIClient()) {
         self.api = api
+        self.analytics = AnalyticsTracker(api: api)
         showGuestSyncBanner = UserDefaults.standard.bool(forKey: Self.guestBannerKey)
     }
 
@@ -38,6 +48,32 @@ final class AppModel {
 
     var dueCount: Int {
         displayedDecks.filter { $0.status == .ready }.reduce(0) { $0 + $1.dueCount }
+    }
+
+    var displayedStreak: Int {
+        max(stats?.currentStreak ?? 0, LocalHabitStore.currentStreak())
+    }
+
+    var displayedCompletedToday: Int {
+        max(stats?.completedToday ?? 0, LocalHabitStore.completedToday())
+    }
+
+    var displayedDailyGoal: Int {
+        max(stats?.dailyGoal ?? 1, 1)
+    }
+
+    var displayedDailyGoalMet: Bool {
+        displayedCompletedToday >= displayedDailyGoal
+    }
+
+    var displayedDueCount: Int {
+        if let stats {
+            let remoteReady = decks.contains { $0.status == .ready && $0.cardCount > 0 }
+            if remoteReady {
+                return stats.dueCount
+            }
+        }
+        return dueCount
     }
 
     var hasReadyDeck: Bool {
@@ -72,7 +108,20 @@ final class AppModel {
             }
         }
         await refreshWeaknesses()
+        await refreshStats()
         isLoadingDecks = false
+    }
+
+    @MainActor
+    func refreshStats() async {
+        do {
+            stats = try await api.fetchStats(
+                tzName: DateProvider.timeZoneName,
+                tzOffsetMinutes: DateProvider.timeZoneOffsetMinutes
+            )
+        } catch {
+            // Keep the last stats snapshot and local fallbacks while offline or waking up.
+        }
     }
 
     @MainActor
@@ -95,6 +144,7 @@ final class AppModel {
     func startSession(deckId: String? = nil, retryMissedFromSessionId: String? = nil) async {
         isStartingSession = true
         defer { isStartingSession = false }
+        snapshotHabitState()
         if StarterDeck.isStarterDeck(deckId) || (deckId == nil && decks.filter({ $0.status == .ready }).isEmpty) {
             startLocalStarterSession()
             return
@@ -109,22 +159,86 @@ final class AppModel {
                 deckId: deckId,
                 retryMissedFromSessionId: retryMissedFromSessionId
             )
+            lastSessionDeckId = deckId
+            lastSessionWasStarter = false
             sessionSummary = nil
             localSessionAnswers = [:]
             localSessionStartedAt = nil
             homeError = nil
+            analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
         } catch {
             homeError = error.localizedDescription
         }
     }
 
     @MainActor
-    func startLocalStarterSession(cardIds: [String]? = nil) {
-        activeSession = StarterDeck.makeSession(cardIds: cardIds)
+    func startLocalStarterSession(cardIds: [String]? = nil, shuffled: Bool = false) {
+        snapshotHabitState()
+        activeSession = StarterDeck.makeSession(cardIds: cardIds, shuffled: shuffled)
+        lastSessionDeckId = StarterDeck.id
+        lastSessionWasStarter = true
         sessionSummary = nil
         localSessionAnswers = [:]
-        localSessionStartedAt = Date()
+        localSessionStartedAt = DateProvider.now
         homeError = nil
+        analytics.track(.sessionStarted, sessionId: activeSession?.sessionId, properties: ["deck": "starter"])
+    }
+
+    @MainActor
+    func startNextRound() async {
+        isStartingSession = true
+        defer { isStartingSession = false }
+        snapshotHabitState()
+        if lastSessionWasStarter || StarterDeck.isStarterDeck(lastSessionDeckId)
+            || decks.filter({ $0.status == .ready }).isEmpty {
+            startLocalStarterSession(shuffled: true)
+            return
+        }
+        if let deckId = lastSessionDeckId, !StarterDeck.isStarterDeck(deckId) {
+            do {
+                activeSession = try await api.createSession(deckId: deckId)
+                sessionSummary = nil
+                localSessionAnswers = [:]
+                localSessionStartedAt = nil
+                homeError = nil
+                analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
+                return
+            } catch {
+                // Fall through to mixed due cards, then weaknesses, then starter.
+            }
+        }
+        do {
+            activeSession = try await api.createSession()
+            lastSessionDeckId = nil
+            lastSessionWasStarter = false
+            sessionSummary = nil
+            homeError = nil
+            analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
+            return
+        } catch {
+            // Mixed review can fail when no remote decks are ready.
+        }
+        do {
+            activeSession = try await api.startWeaknessSession()
+            sessionSummary = nil
+            homeError = nil
+            analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
+            return
+        } catch {
+            // Weakness review can fail when nothing is unresolved.
+        }
+        if let deckId = lastSessionDeckId, !StarterDeck.isStarterDeck(deckId) {
+            do {
+                activeSession = try await api.createSession(deckId: deckId)
+                sessionSummary = nil
+                homeError = nil
+                analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
+                return
+            } catch {
+                homeError = nil
+            }
+        }
+        startLocalStarterSession(shuffled: true)
     }
 
     @MainActor
@@ -153,10 +267,13 @@ final class AppModel {
     func startWeaknessSession(deckId: String? = nil, topic: String? = nil) async {
         isStartingSession = true
         defer { isStartingSession = false }
+        snapshotHabitState()
         do {
             activeSession = try await api.startWeaknessSession(deckId: deckId, topic: topic)
+            lastSessionWasStarter = false
             sessionSummary = nil
             homeError = nil
+            analytics.track(.sessionStarted, sessionId: activeSession?.sessionId, properties: ["mode": "weaknesses"])
         } catch {
             homeError = error.localizedDescription
         }
@@ -166,10 +283,17 @@ final class AppModel {
     func finishSession(_ summary: SessionCompleteResponse) {
         sessionSummary = summary
         activeSession = nil
+        LocalHabitStore.recordCompletion(at: DateProvider.now)
+        reminderManager.noteCompletedSession(isStarter: StarterDeck.isLocalSession(summary.sessionId))
+        analytics.track(.sessionCompleted, sessionId: summary.sessionId)
+        Task { await refreshStats() }
     }
 
     @MainActor
     func closeSession() {
+        if let sessionId = activeSession?.sessionId {
+            analytics.track(.sessionAbandoned, sessionId: sessionId)
+        }
         activeSession = nil
         sessionSummary = nil
         localSessionAnswers = [:]
@@ -197,6 +321,43 @@ final class AppModel {
         localSessionAnswers = [:]
         localSessionStartedAt = nil
         pendingSaveProgressPrompt = nil
+        stats = nil
+        lastSessionDeckId = nil
+        lastSessionWasStarter = false
+        showReminderPrompt = false
+        guestLinkToast = nil
+        LocalHabitStore.reset()
+    }
+
+    @MainActor
+    func snapshotHabitState() {
+        streakBeforeSession = displayedStreak
+        dailyGoalMetBeforeSession = displayedDailyGoalMet
+    }
+
+    var shouldCelebrateDailyGoal: Bool {
+        displayedDailyGoalMet && !dailyGoalMetBeforeSession
+    }
+
+    var shouldCelebrateStreak: Bool {
+        displayedStreak > streakBeforeSession
+    }
+
+    @MainActor
+    func presentGuestLinkToastIfNeeded(_ result: GuestLinkResult) {
+        guard result.guestLinked else { return }
+        if result.linkedDecksCount <= 0 {
+            guestLinkToast = "Account linked!"
+        } else if result.linkedDecksCount == 1 {
+            guestLinkToast = "Synced 1 deck to your account"
+        } else {
+            guestLinkToast = "Synced \(result.linkedDecksCount) decks to your account"
+        }
+    }
+
+    @MainActor
+    func dismissGuestLinkToast() {
+        guestLinkToast = nil
     }
 
     @MainActor

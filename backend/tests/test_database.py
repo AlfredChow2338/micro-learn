@@ -85,7 +85,7 @@ def test_schema_statements_are_portable() -> None:
     statements = split_sql_script(SCHEMA)
     assert statements
     joined = "\n".join(statements).upper()
-    for table in ("USERS", "DECKS", "CARDS", "SESSIONS", "SESSION_ANSWERS", "WEAKNESSES"):
+    for table in ("USERS", "DECKS", "CARDS", "SESSIONS", "SESSION_ANSWERS", "WEAKNESSES", "EVENTS"):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in joined
     assert "AUTOINCREMENT" not in joined
     assert "WITHOUT ROWID" not in joined

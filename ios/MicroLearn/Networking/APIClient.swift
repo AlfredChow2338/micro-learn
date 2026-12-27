@@ -228,6 +228,21 @@ final class APIClient: @unchecked Sendable {
         return try await post("/v1/sessions/weaknesses", body: body)
     }
 
+    func fetchStats(tzName: String, tzOffsetMinutes: Int) async throws -> HabitStats {
+        var components = URLComponents()
+        components.queryItems = [
+            URLQueryItem(name: "tz_name", value: tzName),
+            URLQueryItem(name: "tz_offset_minutes", value: String(tzOffsetMinutes)),
+        ]
+        let query = components.percentEncodedQuery ?? ""
+        let path = query.isEmpty ? "/v1/stats" : "/v1/stats?\(query)"
+        return try await get(path)
+    }
+
+    func postEvent(_ event: AnalyticsEventPayload) async throws {
+        let _: AnalyticsEventsResponse = try await post("/v1/events", body: event, timeout: 12)
+    }
+
     private func get<T: Decodable>(
         _ path: String,
         authenticated: Bool = true,
@@ -396,7 +411,12 @@ final class APIClient: @unchecked Sendable {
         let normalized = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
             .first
             .map(String.init) ?? path
-        if normalized.hasPrefix("/v1/auth/") {
+        let loginOrLinkingPaths: Set<String> = [
+            "/v1/auth/apple",
+            "/v1/auth/google",
+            "/v1/auth/guest",
+        ]
+        if loginOrLinkingPaths.contains(normalized) {
             return false
         }
         if !authenticated {

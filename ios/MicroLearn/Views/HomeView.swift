@@ -11,6 +11,7 @@ struct HomeView: View {
                 topBar
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        habitHeader
                         unitBanner
                         uploadNotesCTA
                         if auth.isGuest && model.showGuestSyncBanner {
@@ -48,6 +49,13 @@ struct HomeView: View {
                 .accessibilityLabel("Start 60 second session")
             }
             .background(DuoTheme.snow.ignoresSafeArea())
+            .overlay(alignment: .top) {
+                if let toast = model.guestLinkToast {
+                    guestLinkToastBanner(toast)
+                        .padding(.top, 64)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $model.showAPIOverride) {
                 APIOverrideSheet()
@@ -66,7 +74,9 @@ struct HomeView: View {
                         auth.dismissSaveProgress()
                     }
                 }
-            )) {
+            ), onDismiss: {
+                model.presentGuestLinkToastIfNeeded(auth.lastGuestLink)
+            }) {
                 AuthView(mode: .saveProgress)
                     .environmentObject(auth)
                     .presentationDetents([.large])
@@ -74,6 +84,12 @@ struct HomeView: View {
                     .onAppear {
                         model.markSaveProgressPromptPresented()
                     }
+            }
+            .sheet(isPresented: $model.showReminderPrompt) {
+                ReminderOptInView()
+                    .environment(model)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
             .navigationDestination(isPresented: $model.showWeaknesses) {
                 WeaknessesView()
@@ -113,6 +129,9 @@ struct HomeView: View {
                 if case .authenticated(let user) = newState, user.id != "pending-guest" {
                     Task { await model.refreshDecks() }
                 }
+                if case .authenticated(let user) = newState, user.provider != .guest {
+                    model.presentGuestLinkToastIfNeeded(auth.lastGuestLink)
+                }
             }
         }
     }
@@ -150,6 +169,115 @@ struct HomeView: View {
                 .fill(DuoTheme.swan)
                 .frame(height: 2)
         }
+    }
+
+    private var habitHeader: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 20, weight: .heavy, design: .rounded))
+                    .foregroundStyle(model.displayedStreak > 0 ? DuoTheme.foxOrange : DuoTheme.hare)
+                Text("\(model.displayedStreak)")
+                    .duoFont(22, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(DuoTheme.foxOrangeSoft)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("home.streakBadge")
+            .accessibilityLabel("\(model.displayedStreak) day streak")
+
+            dailyGoalRing
+
+            Spacer(minLength: 4)
+
+            Text(dueCountLabel)
+                .duoFont(13, weight: .heavy)
+                .foregroundStyle(DuoTheme.macawBlue)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(DuoTheme.macawBlueFill)
+                .clipShape(Capsule())
+                .accessibilityIdentifier("home.dueCountBadge")
+                .accessibilityLabel(dueCountLabel)
+        }
+        .padding(12)
+        .background(DuoTheme.snow)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(DuoTheme.swan, lineWidth: 2)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.habitHeader")
+    }
+
+    private var dailyGoalRing: some View {
+        let goal = model.displayedDailyGoal
+        let completed = min(model.displayedCompletedToday, goal)
+        let progress = goal > 0 ? CGFloat(completed) / CGFloat(goal) : 0
+        return HStack(spacing: 8) {
+            ZStack {
+                Circle()
+                    .stroke(DuoTheme.swan, lineWidth: 5)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(
+                        model.displayedDailyGoalMet ? DuoTheme.featherGreen : DuoTheme.beeGold,
+                        style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                if model.displayedDailyGoalMet {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(DuoTheme.featherGreenText)
+                } else {
+                    Text("\(completed)/\(goal)")
+                        .duoFont(10, weight: .heavy)
+                        .foregroundStyle(DuoTheme.eel)
+                }
+            }
+            .frame(width: 36, height: 36)
+
+            Text(model.displayedDailyGoalMet ? "Daily goal done!" : "\(model.displayedCompletedToday)/\(model.displayedDailyGoal) today")
+                .duoFont(13, weight: .heavy)
+                .foregroundStyle(model.displayedDailyGoalMet ? DuoTheme.featherGreenText : DuoTheme.eel)
+                .lineLimit(2)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("home.dailyGoalRing")
+        .accessibilityLabel(
+            model.displayedDailyGoalMet
+                ? "Daily goal done"
+                : "\(model.displayedCompletedToday) of \(model.displayedDailyGoal) today"
+        )
+    }
+
+    private var dueCountLabel: String {
+        let count = model.displayedDueCount
+        let noun = count == 1 ? "card" : "cards"
+        return "\(count) \(noun) due today"
+    }
+
+    private func guestLinkToastBanner(_ message: String) -> some View {
+        Text(message)
+            .duoFont(14, weight: .heavy)
+            .foregroundStyle(DuoTheme.snow)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(DuoTheme.featherGreen)
+            .clipShape(Capsule())
+            .shadow(color: DuoTheme.featherGreenLip.opacity(0.25), radius: 8, y: 4)
+            .accessibilityIdentifier("home.guestLinkToast")
+            .accessibilityLabel(message)
+            .onAppear {
+                Task {
+                    try? await Task.sleep(for: .seconds(2.4))
+                    model.dismissGuestLinkToast()
+                }
+            }
     }
 
     private var unitBanner: some View {
@@ -437,13 +565,29 @@ struct HomeView: View {
     }
 
     private func presentPendingSaveProgressIfNeeded() {
-        guard model.pendingSaveProgressPrompt != nil else { return }
-        guard auth.isGuest else {
-            model.clearPendingSaveProgressPrompt()
+        if model.pendingSaveProgressPrompt != nil {
+            guard auth.isGuest else {
+                model.clearPendingSaveProgressPrompt()
+                presentReminderIfNeeded()
+                return
+            }
+            guard !model.showUpload, model.activeSession == nil, model.sessionSummary == nil else { return }
+            auth.presentSaveProgress()
             return
         }
+        presentReminderIfNeeded()
+    }
+
+    private func presentReminderIfNeeded() {
+        guard !auth.showSaveProgress else { return }
+        guard model.pendingSaveProgressPrompt == nil else { return }
         guard !model.showUpload, model.activeSession == nil, model.sessionSummary == nil else { return }
-        auth.presentSaveProgress()
+        if model.reminderManager.shouldPrompt(
+            saveProgressVisible: auth.showSaveProgress,
+            saveProgressPending: model.pendingSaveProgressPrompt != nil
+        ) {
+            model.showReminderPrompt = true
+        }
     }
 
     private func pollWhileProcessing() async {
@@ -549,6 +693,8 @@ private struct APIOverrideSheet: View {
                         }
                     }
 
+                    reminderSettings
+
                     Text("API base URL")
                         .duoFont(20, weight: .heavy)
                         .foregroundStyle(DuoTheme.eel)
@@ -650,6 +796,41 @@ private struct APIOverrideSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private var reminderSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Daily reminder")
+                .duoFont(20, weight: .heavy)
+                .foregroundStyle(DuoTheme.eel)
+            Toggle(isOn: Binding(
+                get: { model.reminderManager.isEnabled },
+                set: { enabled in
+                    Task { await model.reminderManager.setEnabled(enabled) }
+                }
+            )) {
+                Text(model.reminderManager.isEnabled ? "Reminder on" : "Reminder off")
+                    .duoFont(16, weight: .semibold)
+                    .foregroundStyle(DuoTheme.eel)
+            }
+            .tint(DuoTheme.featherGreen)
+            .accessibilityIdentifier("settings.reminderToggle")
+
+            HStack(spacing: 8) {
+                ForEach(ReminderPreset.allCases) { preset in
+                    Button(preset.timeLabel) {
+                        Task { await model.reminderManager.updatePreset(preset) }
+                    }
+                    .duoFont(12, weight: .heavy)
+                    .foregroundStyle(model.reminderManager.preset == preset ? DuoTheme.snow : DuoTheme.eel)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(model.reminderManager.preset == preset ? DuoTheme.featherGreen : DuoTheme.polar)
+                    .clipShape(Capsule())
+                    .accessibilityIdentifier("settings.\(preset.accessibilityIdentifier)")
+                }
+            }
+        }
     }
 }
 

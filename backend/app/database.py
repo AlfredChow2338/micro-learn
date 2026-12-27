@@ -102,9 +102,22 @@ CREATE TABLE IF NOT EXISTS weaknesses (
     FOREIGN KEY (deck_id) REFERENCES decks(id)
 );
 
+CREATE TABLE IF NOT EXISTS events (
+    id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL,
+    event_name TEXT NOT NULL,
+    session_id TEXT,
+    properties_json TEXT NOT NULL,
+    client_ts TEXT,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
 CREATE INDEX IF NOT EXISTS idx_cards_due ON cards(due, priority);
 CREATE INDEX IF NOT EXISTS idx_answers_session ON session_answers(session_id);
+CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_completed ON sessions(user_id, completed_at);
 """
 
 DECK_SELECT = """
@@ -142,6 +155,10 @@ class CompatCursor:
 
     def fetchall(self) -> list[Any]:
         return list(self._raw.fetchall())
+
+    @property
+    def rowcount(self) -> int:
+        return int(getattr(self._raw, "rowcount", 0) or 0)
 
 
 class CompatConnection:
@@ -260,6 +277,8 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
                 CREATE INDEX IF NOT EXISTS idx_weaknesses_user ON weaknesses(user_id, resolved);
                 CREATE INDEX IF NOT EXISTS idx_users_provider ON users(provider, provider_sub);
+                CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_sessions_user_completed ON sessions(user_id, completed_at);
                 """
             )
             conn.commit()
@@ -312,6 +331,22 @@ class Database:
         for table in ("decks", "sessions", "weaknesses"):
             if _table_exists(conn, table) and "user_id" not in _table_columns(conn, table):
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT")
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS events (
+                id TEXT PRIMARY KEY,
+                event_id TEXT NOT NULL UNIQUE,
+                user_id TEXT NOT NULL,
+                event_name TEXT NOT NULL,
+                session_id TEXT,
+                properties_json TEXT NOT NULL,
+                client_ts TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_sessions_user_completed ON sessions(user_id, completed_at);
+            """
+        )
 
     @contextmanager
     def cursor(self) -> Iterator[CompatCursor]:
@@ -474,6 +509,10 @@ class Database:
             "UPDATE weaknesses SET user_id = ? WHERE user_id = ?",
             (target_user_id, guest_user_id),
         )
+        cur.execute(
+            "UPDATE events SET user_id = ? WHERE user_id = ?",
+            (target_user_id, guest_user_id),
+        )
         cur.execute("DELETE FROM users WHERE id = ? AND provider = 'guest'", (guest_user_id,))
         return True, linked_decks_count
 
@@ -514,6 +553,7 @@ class Database:
             else:
                 cur.execute("DELETE FROM weaknesses WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM decks WHERE user_id = ?", (user_id,))
+            cur.execute("DELETE FROM events WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM users WHERE id = ?", (user_id,))
         for stored in stored_paths:
             path = Path(stored)
@@ -905,3 +945,92 @@ class Database:
                 }
             )
         return items
+
+    def list_completed_session_timestamps(self, user_id: str) -> list[str]:
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                SELECT completed_at FROM sessions
+                WHERE user_id = ? AND completed_at IS NOT NULL
+                ORDER BY completed_at ASC
+                """,
+                (user_id,),
+            )
+            rows = cur.fetchall()
+        timestamps: list[str] = []
+        for row in rows:
+            value = _row_mapping(row).get("completed_at")
+            if value:
+                timestamps.append(str(value))
+        return timestamps
+
+    def count_due_cards(self, user_id: str) -> int:
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*) AS due_count
+                FROM cards c
+                JOIN decks d ON d.id = c.deck_id
+                WHERE d.user_id = ? AND d.status = 'ready' AND c.due = 1
+                """,
+                (user_id,),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return 0
+        return int(_row_mapping(row)["due_count"])
+
+    def insert_events(self, user_id: str, events: list[dict[str, Any]]) -> tuple[int, int]:
+        accepted = 0
+        duplicates = 0
+        now = iso()
+        insert_sql = (
+            """
+            INSERT INTO events (
+                id, event_id, user_id, event_name, session_id,
+                properties_json, client_ts, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (event_id) DO NOTHING
+            """
+            if self.dialect == "postgres"
+            else """
+            INSERT OR IGNORE INTO events (
+                id, event_id, user_id, event_name, session_id,
+                properties_json, client_ts, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+        with self.cursor() as cur:
+            for event in events:
+                event_id = str(event["event_id"])
+                cur.execute(
+                    insert_sql,
+                    (
+                        event_id,
+                        event_id,
+                        user_id,
+                        str(event["event_name"]),
+                        event.get("session_id"),
+                        json.dumps(event.get("properties") or {}),
+                        event.get("client_ts"),
+                        now,
+                    ),
+                )
+                changed = cur.rowcount
+                if changed > 0:
+                    accepted += 1
+                else:
+                    duplicates += 1
+        return accepted, duplicates
+
+    def list_events(self, user_id: str) -> list[dict[str, Any]]:
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                SELECT * FROM events
+                WHERE user_id = ?
+                ORDER BY created_at ASC
+                """,
+                (user_id,),
+            )
+            return [dict(row) for row in cur.fetchall()]
