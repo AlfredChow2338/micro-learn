@@ -49,7 +49,12 @@ def test_startup_migrates_legacy_cards_without_topic(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
 
-    settings = Settings(microlearn_data_dir=data_dir, llm_api_key=None, trace_log_path=tmp_path / "traces.jsonl")
+    settings = Settings(
+        microlearn_data_dir=data_dir,
+        llm_api_key=None,
+        trace_log_path=tmp_path / "traces.jsonl",
+        database_url=None,
+    )
     db = Database(settings)
     card = db.get_card("card-1")
     assert card is not None

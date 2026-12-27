@@ -23,3 +23,5 @@ services:
         sync: false
       - key: GOOGLE_REDIRECT_URI
         value: https://micro-learn-l9pa.onrender.com/v1/auth/google/callback
+      - key: DATABASE_URL
+        sync: false
