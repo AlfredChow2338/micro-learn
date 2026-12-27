@@ -1,13 +1,26 @@
-from datetime import datetime
-from typing import Annotated, Literal
+from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 DeckStatus = Literal["processing", "ready", "failed"]
 SourceType = Literal["pdf", "txt", "png"]
 CardType = Literal["mcq", "fill_blank", "concept_card"]
 SelfRating = Literal["got_it", "review_again"]
 AuthProvider = Literal["apple", "google", "guest"]
+
+
+class AnalyticsEventName(StrEnum):
+    SESSION_STARTED = "session_started"
+    SESSION_COMPLETED = "session_completed"
+    SESSION_ABANDONED = "session_abandoned"
+    SUMMARY_CTA_TAPPED = "summary_cta_tapped"
+    UPLOAD_SUCCEEDED = "upload_succeeded"
+    UPLOAD_FAILED = "upload_failed"
 
 
 class HealthResponse(BaseModel):
@@ -220,3 +233,87 @@ GeneratedCard = Annotated[
 class GeneratedExerciseSet(BaseModel):
     title: str = Field(min_length=1)
     cards: list[GeneratedCard]
+
+
+class StatsResponse(BaseModel):
+    current_streak: int
+    completed_today: int
+    daily_goal: int
+    daily_goal_met: bool
+    due_count: int
+
+
+class AnalyticsEventIn(BaseModel):
+    event_id: str = Field(min_length=1, max_length=64)
+    event_name: AnalyticsEventName
+    session_id: str | None = Field(default=None, max_length=64)
+    properties: dict[str, Any] = Field(default_factory=dict)
+    client_ts: datetime | None = None
+
+    @field_validator("event_id")
+    @classmethod
+    def validate_event_id(cls, value: str) -> str:
+        trimmed = value.strip()
+        try:
+            return str(UUID(trimmed))
+        except ValueError as exc:
+            raise ValueError("event_id must be a UUID string") from exc
+
+    @field_validator("properties")
+    @classmethod
+    def validate_properties(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(value) > 32:
+            raise ValueError("properties may contain at most 32 keys")
+        return value
+
+
+class AnalyticsEventBatch(BaseModel):
+    events: list[AnalyticsEventIn] = Field(min_length=1, max_length=50)
+
+
+class AnalyticsEventsRequest(BaseModel):
+    event_id: str | None = None
+    event_name: AnalyticsEventName | None = None
+    session_id: str | None = Field(default=None, max_length=64)
+    properties: dict[str, Any] | None = None
+    client_ts: datetime | None = None
+    events: list[AnalyticsEventIn] | None = Field(default=None, max_length=50)
+
+    @model_validator(mode="after")
+    def validate_single_or_batch(self) -> AnalyticsEventsRequest:
+        if self.events is not None:
+            if not self.events:
+                raise ValueError("events must not be empty")
+            if self.event_id is not None or self.event_name is not None:
+                raise ValueError("Send either a single event or an events batch, not both")
+            return self
+        if self.event_id is None or self.event_name is None:
+            raise ValueError("event_id and event_name are required")
+        AnalyticsEventIn(
+            event_id=self.event_id,
+            event_name=self.event_name,
+            session_id=self.session_id,
+            properties=self.properties or {},
+            client_ts=self.client_ts,
+        )
+        return self
+
+    def resolved_events(self) -> list[AnalyticsEventIn]:
+        if self.events is not None:
+            return self.events
+        assert self.event_id is not None
+        assert self.event_name is not None
+        return [
+            AnalyticsEventIn(
+                event_id=self.event_id,
+                event_name=self.event_name,
+                session_id=self.session_id,
+                properties=self.properties or {},
+                client_ts=self.client_ts,
+            )
+        ]
+
+
+class AnalyticsEventsResponse(BaseModel):
+    accepted: int
+    duplicates: int = 0

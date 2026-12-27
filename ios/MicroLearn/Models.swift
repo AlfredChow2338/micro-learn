@@ -525,3 +525,11 @@ struct AppleAuthRequest: Codable, Hashable {
 struct APIErrorBody: Codable {
     let detail: String?
 }
+
+struct HabitStats: Codable, Hashable {
+    let currentStreak: Int
+    let completedToday: Int
+    let dailyGoal: Int
+    let dailyGoalMet: Bool
+    let dueCount: Int
+}

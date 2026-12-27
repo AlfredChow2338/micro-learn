@@ -18,6 +18,10 @@ struct SessionSummaryView: View {
                         .duoFont(26, weight: .heavy)
                         .foregroundStyle(DuoTheme.beeGold)
 
+                    if model.shouldCelebrateStreak || model.shouldCelebrateDailyGoal {
+                        celebrationBanner
+                    }
+
                     HStack(spacing: 12) {
                         DuoStatCard(title: "ACCURACY", value: accuracyText, kind: .primary)
                             .scaleEffect(showAccuracy ? 1 : 0.72)
@@ -41,29 +45,50 @@ struct SessionSummaryView: View {
             }
 
             VStack(spacing: 12) {
-                if !reviewCards.isEmpty {
+                Button(model.isStartingSession ? "Starting" : "Next 60s round") {
+                    model.analytics.track(
+                        .summaryCtaTapped,
+                        sessionId: summary.sessionId,
+                        properties: ["cta": "next_round"]
+                    )
+                    Task { await model.startNextRound() }
+                }
+                .buttonStyle(DuoButtonStyle(kind: .primary))
+                .disabled(model.isStartingSession)
+                .accessibilityIdentifier("summary.nextRoundButton")
+                .accessibilityLabel("Next 60s round")
+
+                if missedCount > 0 {
                     Button("Practice mistakes") {
+                        model.analytics.track(
+                            .summaryCtaTapped,
+                            sessionId: summary.sessionId,
+                            properties: ["cta": "practice_mistakes"]
+                        )
                         Task { await practiceMistakes() }
                     }
                     .buttonStyle(DuoButtonStyle(kind: .fox))
                     .disabled(model.isStartingSession)
+                    .accessibilityIdentifier("summary.practiceMistakes")
                     .accessibilityLabel("Practice mistakes")
                 }
 
                 Button("Done") {
+                    model.analytics.track(
+                        .summaryCtaTapped,
+                        sessionId: summary.sessionId,
+                        properties: ["cta": "done"]
+                    )
                     model.noteCompletedSession(isGuest: auth.isGuest)
                     model.sessionSummary = nil
                     Task { await model.refreshDecks() }
                 }
-                .buttonStyle(DuoButtonStyle(kind: .secondary))
+                .duoFont(16, weight: .heavy)
+                .foregroundStyle(DuoTheme.macawBlue)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("summary.doneButton")
                 .accessibilityLabel("Done")
-
-                Button("Practice again") {
-                    Task { await practiceAgain() }
-                }
-                .buttonStyle(DuoButtonStyle(kind: .outline))
-                .disabled(model.isStartingSession)
-                .accessibilityLabel("Practice again")
             }
             .padding(.horizontal, DuoTheme.margin)
             .padding(.bottom, 16)
@@ -71,7 +96,34 @@ struct SessionSummaryView: View {
             .background(DuoTheme.snow)
         }
         .background(DuoTheme.snow.ignoresSafeArea())
-        .onAppear(perform: animateStats)
+        .onAppear {
+            animateStats()
+            Task { await model.refreshStats() }
+        }
+    }
+
+    private var missedCount: Int {
+        reviewCards.count
+    }
+
+    private var celebrationBanner: some View {
+        VStack(spacing: 6) {
+            if model.shouldCelebrateStreak {
+                Text("\(model.displayedStreak)-day streak!")
+                    .duoFont(20, weight: .heavy)
+                    .foregroundStyle(DuoTheme.foxOrange)
+            }
+            if model.shouldCelebrateDailyGoal {
+                Text("Daily goal done!")
+                    .duoFont(18, weight: .heavy)
+                    .foregroundStyle(DuoTheme.featherGreenText)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(DuoTheme.beeGoldSoft)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityIdentifier("summary.celebration")
     }
 
     private var reviewCards: [MissedCardItem] {
@@ -234,22 +286,6 @@ struct SessionSummaryView: View {
             return
         }
         await model.startWeaknessSession()
-    }
-
-    private func practiceAgain() async {
-        if StarterDeck.isLocalSession(summary.sessionId) {
-            if reviewCards.isEmpty {
-                model.startLocalStarterSession()
-            } else {
-                model.startLocalStarterSession(cardIds: reviewCards.map(\.cardId))
-            }
-            return
-        }
-        if reviewCards.isEmpty {
-            await model.startSession()
-        } else {
-            await model.startSession(retryMissedFromSessionId: summary.sessionId)
-        }
     }
 }
 

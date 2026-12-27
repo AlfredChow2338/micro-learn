@@ -5,12 +5,17 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import AuthRuntime
+from app.clock import Clock, SystemClock
 from app.config import Settings, get_settings
 from app.database import Database
-from app.routers import auth, decks, health, materials, sessions, weaknesses
+from app.routers import auth, decks, events, health, materials, sessions, stats, weaknesses
 
 
-def create_app(settings: Settings | None = None, auth_runtime: AuthRuntime | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    auth_runtime: AuthRuntime | None = None,
+    clock: Clock | None = None,
+) -> FastAPI:
     resolved = settings or get_settings()
 
     @asynccontextmanager
@@ -18,6 +23,7 @@ def create_app(settings: Settings | None = None, auth_runtime: AuthRuntime | Non
         app.state.settings = resolved
         app.state.db = Database(resolved)
         app.state.auth = auth_runtime or AuthRuntime(resolved)
+        app.state.clock = clock or SystemClock()
         yield
 
     app = FastAPI(
@@ -38,6 +44,8 @@ def create_app(settings: Settings | None = None, auth_runtime: AuthRuntime | Non
     app.include_router(materials.router)
     app.include_router(sessions.router)
     app.include_router(weaknesses.router)
+    app.include_router(stats.router)
+    app.include_router(events.router)
     return app
 
 

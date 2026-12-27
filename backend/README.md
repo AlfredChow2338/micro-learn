@@ -32,7 +32,11 @@ When a signed-in guest upgrades to Apple or Google, send the current guest sessi
 
 Apple and Google auth responses include `guest_linked` (`bool`) and `linked_decks_count` (`int`). They are `false` and `0` when no guest was linked. The Google OAuth callback redirect carries the same values as `guest_linked` and `linked_decks_count` query parameters next to `token`.
 
-All `/v1/decks`, `/v1/materials`, `/v1/sessions`, and `/v1/weaknesses` routes require `Authorization: Bearer <access_token>`. `GET /health` stays public.
+All `/v1/decks`, `/v1/materials`, `/v1/sessions`, `/v1/weaknesses`, `/v1/stats`, and `/v1/events` routes require `Authorization: Bearer <access_token>`. `GET /health` stays public.
+
+`GET /v1/stats` returns timezone-accurate habit stats. Pass `tz_name` (IANA, for example `Asia/Shanghai`) and/or `tz_offset_minutes`. Invalid `tz_name` falls back to the offset, then UTC. The streak counts consecutive local calendar days with at least one completed session, and yesterday still counts so a user who studied yesterday has not lost the streak before today's round.
+
+`POST /v1/events` accepts one analytics event or `{ "events": [ ... ] }`. Core `event_name` values are `session_started`, `session_completed`, `session_abandoned`, `summary_cta_tapped`, `upload_succeeded`, and `upload_failed`. Each event needs a client-generated UUID `event_id`; retries with the same id are ignored.
 
 ## Database
 
