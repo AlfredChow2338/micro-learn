@@ -15,6 +15,7 @@ final class AppModel {
     var revealedConceptIds: Set<String> = []
     var isLoadingDecks = false
     var homeError: String?
+    var revisionError: String?
     var showUpload = false
     var showWeaknesses = false
     var activeSession: SessionPayload?
@@ -146,10 +147,9 @@ final class AppModel {
             revisionDecks = response.decks
             revisionDueCount = response.totalDueCount
             revisionShakyCount = response.totalShakyCount
+            revisionError = nil
         } catch {
-            if decks.isEmpty {
-                return
-            }
+            revisionError = error.localizedDescription
         }
     }
 
@@ -205,13 +205,33 @@ final class AppModel {
             localSessionAnswers = [:]
             localSessionStartedAt = nil
             homeError = nil
+            revisionError = nil
             analytics.track(
                 .sessionStarted,
                 sessionId: activeSession?.sessionId,
                 properties: ["mode": "concept_drill", "topic": topic]
             )
         } catch {
-            homeError = error.localizedDescription
+            revisionError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    func startRevisionDeckDrill(deckId: String) async {
+        isStartingSession = true
+        defer { isStartingSession = false }
+        snapshotHabitState()
+        do {
+            activeSession = try await api.createSession(deckId: deckId)
+            lastSessionDeckId = deckId
+            lastSessionWasStarter = false
+            sessionSummary = nil
+            localSessionAnswers = [:]
+            localSessionStartedAt = nil
+            revisionError = nil
+            analytics.track(.sessionStarted, sessionId: activeSession?.sessionId, properties: ["mode": "deck_drill"])
+        } catch {
+            revisionError = error.localizedDescription
         }
     }
 
@@ -398,6 +418,7 @@ final class AppModel {
         selectedTab = .home
         revealedConceptIds = []
         homeError = nil
+        revisionError = nil
         showUpload = false
         showWeaknesses = false
         activeSession = nil
@@ -426,6 +447,34 @@ final class AppModel {
 
     var shouldCelebrateStreak: Bool {
         displayedStreak > streakBeforeSession
+    }
+
+    @MainActor
+    func presentPostFlowPromptsIfNeeded(isGuest: Bool, saveProgressVisible: Bool, presentSaveProgress: () -> Void) {
+        if pendingSaveProgressPrompt != nil {
+            guard isGuest else {
+                clearPendingSaveProgressPrompt()
+                presentReminderPromptIfNeeded(saveProgressVisible: saveProgressVisible)
+                return
+            }
+            guard !showUpload, activeSession == nil, sessionSummary == nil else { return }
+            presentSaveProgress()
+            return
+        }
+        presentReminderPromptIfNeeded(saveProgressVisible: saveProgressVisible)
+    }
+
+    @MainActor
+    func presentReminderPromptIfNeeded(saveProgressVisible: Bool) {
+        guard !saveProgressVisible else { return }
+        guard pendingSaveProgressPrompt == nil else { return }
+        guard !showUpload, activeSession == nil, sessionSummary == nil else { return }
+        if reminderManager.shouldPrompt(
+            saveProgressVisible: saveProgressVisible,
+            saveProgressPending: pendingSaveProgressPrompt != nil
+        ) {
+            showReminderPrompt = true
+        }
     }
 
     @MainActor

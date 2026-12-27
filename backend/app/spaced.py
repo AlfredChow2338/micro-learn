@@ -177,6 +177,7 @@ def downgrade_correct_to_guess(
     now: datetime,
     previous_consecutive: int,
     previous_last_correct_session_id: str | None,
+    reopen_weakness: bool = False,
 ) -> ReviewUpdate:
     """Recompute SR after a correct answer is marked as a lucky guess."""
     instant = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
@@ -186,6 +187,8 @@ def downgrade_correct_to_guess(
     if state.last_correct_session_id == session_id:
         consecutive = previous_consecutive
         last_correct_session_id = previous_last_correct_session_id
+    if reopen_weakness:
+        consecutive = 0
 
     return ReviewUpdate(
         stability_days=1.0,

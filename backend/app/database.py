@@ -1106,7 +1106,7 @@ class Database:
                         last_reviewed_at, consecutive_correct, last_correct_session_id
                     ) VALUES (?, ?, 1, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(card_id) DO UPDATE SET
-                        miss_count = miss_count + 1,
+                        miss_count = weaknesses.miss_count + 1,
                         last_wrong_answer = excluded.last_wrong_answer,
                         last_missed_at = excluded.last_missed_at,
                         resolved = 0,
@@ -1238,6 +1238,25 @@ class Database:
                 return answer
             if int(answer.get("guessed") or 0):
                 return answer
+            cur.execute(
+                "UPDATE session_answers SET guessed = 1 WHERE session_id = ? AND card_id = ?",
+                (session_id, card_id),
+            )
+            answer["guessed"] = 1
+            cur.execute(
+                """
+                SELECT session_id FROM session_answers
+                WHERE card_id = ?
+                ORDER BY answered_at DESC, id DESC
+                LIMIT 1
+                """,
+                (card_id,),
+            )
+            latest_row = cur.fetchone()
+            latest_session_id = str(dict(latest_row)["session_id"]) if latest_row is not None else None
+            if latest_session_id != session_id:
+                # Older answers can be marked guessed for scoring without rewinding a newer schedule.
+                return answer
             cur.execute("SELECT * FROM cards WHERE id = ?", (card_id,))
             card_row = cur.fetchone()
             if card_row is None:
@@ -1251,16 +1270,28 @@ class Database:
             previous_consecutive = int(before.get("consecutive_correct") or 0)
             previous_session = before.get("last_correct_session_id")
             previous_session_id = str(previous_session) if previous_session else None
+            cur.execute(
+                """
+                SELECT resolved, last_correct_session_id
+                FROM weaknesses
+                WHERE card_id = ?
+                """,
+                (card_id,),
+            )
+            weakness_row = cur.fetchone()
+            reopen_weakness = False
+            if weakness_row is not None:
+                weakness = dict(weakness_row)
+                resolved = int(weakness.get("resolved") or 0) == 1
+                cleared_by_this_session = str(weakness.get("last_correct_session_id") or "") == session_id
+                reopen_weakness = resolved and cleared_by_this_session
             update = downgrade_correct_to_guess(
                 state,
                 session_id=session_id,
                 now=instant,
                 previous_consecutive=previous_consecutive,
                 previous_last_correct_session_id=previous_session_id,
-            )
-            cur.execute(
-                "UPDATE session_answers SET guessed = 1 WHERE session_id = ? AND card_id = ?",
-                (session_id, card_id),
+                reopen_weakness=reopen_weakness,
             )
             cur.execute(
                 """
@@ -1284,30 +1315,52 @@ class Database:
                     card_id,
                 ),
             )
-            cur.execute(
-                """
-                UPDATE weaknesses
-                SET resolved = 0,
-                    resolved_at = NULL,
-                    stability_days = ?,
-                    interval_days = ?,
-                    next_review_at = ?,
-                    last_reviewed_at = ?,
-                    consecutive_correct = ?,
-                    last_correct_session_id = ?
-                WHERE card_id = ?
-                """,
-                (
-                    update.stability_days,
-                    update.interval_days,
-                    isoformat_utc(update.next_review_at),
-                    now_iso,
-                    update.consecutive_correct,
-                    update.last_correct_session_id,
-                    card_id,
-                ),
-            )
-            answer["guessed"] = 1
+            if reopen_weakness:
+                cur.execute(
+                    """
+                    UPDATE weaknesses
+                    SET resolved = 0,
+                        resolved_at = NULL,
+                        stability_days = ?,
+                        interval_days = ?,
+                        next_review_at = ?,
+                        last_reviewed_at = ?,
+                        consecutive_correct = 0,
+                        last_correct_session_id = ?
+                    WHERE card_id = ? AND resolved = 1 AND last_correct_session_id = ?
+                    """,
+                    (
+                        update.stability_days,
+                        update.interval_days,
+                        isoformat_utc(update.next_review_at),
+                        now_iso,
+                        update.last_correct_session_id,
+                        card_id,
+                        session_id,
+                    ),
+                )
+            elif weakness_row is not None and int(dict(weakness_row).get("resolved") or 0) == 0:
+                cur.execute(
+                    """
+                    UPDATE weaknesses
+                    SET stability_days = ?,
+                        interval_days = ?,
+                        next_review_at = ?,
+                        last_reviewed_at = ?,
+                        consecutive_correct = ?,
+                        last_correct_session_id = ?
+                    WHERE card_id = ? AND resolved = 0
+                    """,
+                    (
+                        update.stability_days,
+                        update.interval_days,
+                        isoformat_utc(update.next_review_at),
+                        now_iso,
+                        update.consecutive_correct,
+                        update.last_correct_session_id,
+                        card_id,
+                    ),
+                )
             return answer
 
     def get_answer(self, session_id: str, card_id: str) -> dict[str, Any] | None:

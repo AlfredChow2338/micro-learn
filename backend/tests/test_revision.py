@@ -62,6 +62,58 @@ def _concept_for_card(payload: dict[str, Any], card_id: str) -> dict[str, Any]:
     raise AssertionError(f"No concept found for card {card_id}")
 
 
+def _weakness_row(db: Database, card_id: str) -> dict[str, Any] | None:
+    with db.cursor() as cur:
+        cur.execute("SELECT * FROM weaknesses WHERE card_id = ?", (card_id,))
+        row = cur.fetchone()
+        return dict(row) if row is not None else None
+
+
+def _mark_guessed(client: TestClient, session_id: str, card_id: str) -> None:
+    response = client.patch(
+        f"/v1/sessions/{session_id}/answers/{card_id}/guess",
+        json={"guessed": True},
+    )
+    assert response.status_code == 200, response.text
+
+
+def _clear_target_weakness(
+    client: TestClient,
+    clock: MutableClock,
+    deck_id: str,
+) -> tuple[dict[str, Any], str]:
+    first = client.post("/v1/sessions", json={"deck_id": deck_id, "card_count": 5}).json()
+    target = dict(first["cards"][0])
+    for card in first["cards"]:
+        _answer(client, first["session_id"], card, correct=card["id"] != target["id"])
+    _complete(client, first["session_id"])
+    assert client.get("/v1/weaknesses").json()["total_count"] == 1
+
+    second = client.post(
+        "/v1/sessions",
+        json={"deck_id": deck_id, "topic": target["topic"], "card_count": 8},
+    ).json()
+    target_card = next(card for card in second["cards"] if card["id"] == target["id"])
+    _answer(client, second["session_id"], target_card, correct=True)
+    for card in second["cards"]:
+        if card["id"] != target["id"]:
+            _answer(client, second["session_id"], card, correct=True)
+    _complete(client, second["session_id"])
+    assert client.get("/v1/weaknesses").json()["total_count"] == 1
+
+    clock.advance(days=1)
+    third = client.post(
+        "/v1/sessions",
+        json={"deck_id": deck_id, "topic": target["topic"], "card_count": 8},
+    ).json()
+    assert any(card["id"] == target["id"] for card in third["cards"])
+    for card in third["cards"]:
+        _answer(client, third["session_id"], card, correct=True)
+    _complete(client, third["session_id"])
+    assert client.get("/v1/weaknesses").json()["total_count"] == 0
+    return target, str(third["session_id"])
+
+
 def test_wrong_answer_penalizes_mastery_and_is_due_immediately(
     settings: Settings, sample_txt: Path
 ) -> None:
@@ -202,6 +254,154 @@ def test_retroactive_guess_downgrades_schedule_and_mastery(
         assert honest["session_id"]
     finally:
         client.__exit__(None, None, None)
+
+
+def test_guess_on_later_session_does_not_reopen_mastered_weakness(
+    settings: Settings, sample_txt: Path
+) -> None:
+    clock = MutableClock(datetime(2026, 12, 27, 10, 0, tzinfo=UTC))
+    client = _clock_client(settings, clock)
+    try:
+        deck = upload_txt(client, sample_txt)
+        target, clearing_session_id = _clear_target_weakness(client, clock, deck["id"])
+        clock.advance(days=1)
+        later = client.post(
+            "/v1/sessions",
+            json={"deck_id": deck["id"], "topic": target["topic"], "card_count": 8},
+        ).json()
+        later_card = next(card for card in later["cards"] if card["id"] == target["id"])
+        _answer(client, later["session_id"], later_card, correct=True)
+        for card in later["cards"]:
+            if card["id"] != target["id"]:
+                _answer(client, later["session_id"], card, correct=True)
+        _complete(client, later["session_id"])
+
+        db = client.app.state.db  # type: ignore[attr-defined]
+        before = db.get_card(target["id"])
+        assert before is not None
+        assert int(before["consecutive_correct"]) >= 2
+        weakness_before = _weakness_row(db, target["id"])
+        assert weakness_before is not None
+        assert int(weakness_before["resolved"]) == 1
+        assert str(weakness_before["last_correct_session_id"]) == clearing_session_id
+
+        _mark_guessed(client, later["session_id"], target["id"])
+        after = db.get_card(target["id"])
+        weakness_after = _weakness_row(db, target["id"])
+        assert after is not None
+        assert weakness_after is not None
+        assert int(weakness_after["resolved"]) == 1
+        assert client.get("/v1/weaknesses").json()["total_count"] == 0
+        concept = _concept_for_card(client.get("/v1/revision/concepts").json(), target["id"])
+        assert concept["mastery_score"] >= 40
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_guess_on_clearing_session_reopens_weakness_with_zero_streak(
+    settings: Settings, sample_txt: Path
+) -> None:
+    clock = MutableClock(datetime(2026, 12, 27, 10, 0, tzinfo=UTC))
+    client = _clock_client(settings, clock)
+    try:
+        deck = upload_txt(client, sample_txt)
+        target, clearing_session_id = _clear_target_weakness(client, clock, deck["id"])
+        db = client.app.state.db  # type: ignore[attr-defined]
+        _mark_guessed(client, clearing_session_id, target["id"])
+
+        reopened = _weakness_row(db, target["id"])
+        card = db.get_card(target["id"])
+        assert reopened is not None
+        assert card is not None
+        assert int(reopened["resolved"]) == 0
+        assert int(reopened["consecutive_correct"]) == 0
+        assert int(card["consecutive_correct"]) == 0
+        assert client.get("/v1/weaknesses").json()["total_count"] == 1
+
+        clock.advance(days=1)
+        fourth = client.post(
+            "/v1/sessions",
+            json={"deck_id": deck["id"], "topic": target["topic"], "card_count": 8},
+        ).json()
+        fourth_card = next(card for card in fourth["cards"] if card["id"] == target["id"])
+        _answer(client, fourth["session_id"], fourth_card, correct=True)
+        for card_item in fourth["cards"]:
+            if card_item["id"] != target["id"]:
+                _answer(client, fourth["session_id"], card_item, correct=True)
+        _complete(client, fourth["session_id"])
+        still_open = client.get("/v1/weaknesses").json()
+        assert still_open["total_count"] == 1
+
+        clock.advance(days=1)
+        fifth = client.post(
+            "/v1/sessions",
+            json={"deck_id": deck["id"], "topic": target["topic"], "card_count": 8},
+        ).json()
+        assert any(card_item["id"] == target["id"] for card_item in fifth["cards"])
+        for card_item in fifth["cards"]:
+            _answer(client, fifth["session_id"], card_item, correct=True)
+        _complete(client, fifth["session_id"])
+        assert client.get("/v1/weaknesses").json()["total_count"] == 0
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_guess_on_older_session_does_not_rewind_newer_schedule(
+    settings: Settings, sample_txt: Path
+) -> None:
+    clock = MutableClock(datetime(2026, 12, 27, 10, 0, tzinfo=UTC))
+    client = _clock_client(settings, clock)
+    try:
+        deck = upload_txt(client, sample_txt)
+        first = client.post("/v1/sessions", json={"deck_id": deck["id"], "card_count": 5}).json()
+        target = first["cards"][0]
+        for card in first["cards"]:
+            _answer(client, first["session_id"], card, correct=True)
+        _complete(client, first["session_id"])
+
+        clock.advance(days=1)
+        second = client.post("/v1/sessions", json={"deck_id": deck["id"], "card_count": 5}).json()
+        second_card = next(card for card in second["cards"] if card["id"] == target["id"])
+        _answer(client, second["session_id"], second_card, correct=True)
+        for card in second["cards"]:
+            if card["id"] != target["id"]:
+                _answer(client, second["session_id"], card, correct=True)
+        _complete(client, second["session_id"])
+
+        db = client.app.state.db  # type: ignore[attr-defined]
+        before = db.get_card(target["id"])
+        assert before is not None
+        snapshot = {
+            "consecutive_correct": int(before["consecutive_correct"]),
+            "interval_days": int(before["interval_days"]),
+            "stability_days": float(before["stability_days"]),
+            "next_review_at": str(before["next_review_at"]),
+            "last_correct_session_id": str(before["last_correct_session_id"]),
+        }
+        assert snapshot["consecutive_correct"] == 2
+        assert snapshot["last_correct_session_id"] == second["session_id"]
+
+        _mark_guessed(client, first["session_id"], target["id"])
+        after = db.get_card(target["id"])
+        stored = db.get_answer(first["session_id"], target["id"])
+        assert after is not None
+        assert stored is not None
+        assert int(stored["guessed"]) == 1
+        assert int(after["consecutive_correct"]) == snapshot["consecutive_correct"]
+        assert int(after["interval_days"]) == snapshot["interval_days"]
+        assert float(after["stability_days"]) == snapshot["stability_days"]
+        assert str(after["next_review_at"]) == snapshot["next_review_at"]
+        assert str(after["last_correct_session_id"]) == snapshot["last_correct_session_id"]
+    finally:
+        client.__exit__(None, None, None)
+
+
+def test_wrong_answer_conflict_qualifies_weakness_miss_count() -> None:
+    source = Path(__file__).resolve().parents[1] / "app" / "database.py"
+    text = source.read_text(encoding="utf-8")
+    assert "ON CONFLICT(card_id) DO UPDATE SET" in text
+    assert "miss_count = weaknesses.miss_count + 1" in text
+    assert "miss_count = miss_count + 1" not in text
 
 
 def test_revision_concepts_backfill_grouping_and_sorting(

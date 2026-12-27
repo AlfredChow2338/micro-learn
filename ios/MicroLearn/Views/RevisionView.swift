@@ -12,6 +12,9 @@ struct RevisionView: View {
                 filterPills
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        if let error = model.revisionError {
+                            errorBanner(error)
+                        }
                         if filteredDecks.isEmpty {
                             emptyState
                         } else {
@@ -150,6 +153,17 @@ struct RevisionView: View {
         .accessibilityLabel(model.hasRemoteReadyDeck ? "Nothing in this filter" : "No decks yet")
     }
 
+    private func errorBanner(_ message: String) -> some View {
+        Text(message)
+            .duoFont(14, weight: .semibold)
+            .foregroundStyle(DuoTheme.cardinalRedText)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DuoTheme.cardinalRedSoft)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityLabel(message)
+    }
+
     private func deckSection(_ deck: RevisionDeck) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
@@ -166,7 +180,7 @@ struct RevisionView: View {
                 Button("Drill doc") {
                     Task {
                         await auth.establishGuestSession()
-                        await model.startSession(deckId: deck.deckId)
+                        await model.startRevisionDeckDrill(deckId: deck.deckId)
                     }
                 }
                 .duoFont(12, weight: .heavy)
@@ -176,6 +190,7 @@ struct RevisionView: View {
                 .background(DuoTheme.featherGreen)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .disabled(model.isStartingSession)
+                .accessibilityIdentifier("review.deck.\(deck.deckId).drillButton")
                 .accessibilityLabel("Drill \(deck.deckTitle)")
             }
 
@@ -222,15 +237,25 @@ struct RevisionView: View {
                         model.revealedConceptIds.insert(concept.conceptId)
                     }
                 } label: {
-                    Text(revealed ? concept.summary : "Tap to test yourself, then reveal the rule of thumb")
-                        .duoFont(14, weight: .medium)
-                        .foregroundStyle(DuoTheme.wolf)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .blur(radius: revealed ? 0 : 6)
-                        .padding(10)
-                        .background(DuoTheme.polar)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    ZStack {
+                        Text(concept.summary)
+                            .duoFont(14, weight: .medium)
+                            .foregroundStyle(DuoTheme.wolf)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .blur(radius: revealed ? 0 : 6)
+                        if !revealed {
+                            DuoPill(
+                                text: "Tap to reveal",
+                                fill: DuoTheme.snow,
+                                foreground: DuoTheme.eel,
+                                border: DuoTheme.swan
+                            )
+                        }
+                    }
+                    .padding(10)
+                    .background(DuoTheme.polar)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("review.card.\(concept.conceptId).reveal")

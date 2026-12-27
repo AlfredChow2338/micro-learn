@@ -65,38 +65,6 @@ struct HomeView: View {
                     .environment(model)
                     .environmentObject(auth)
             }
-            .sheet(isPresented: Binding(
-                get: { auth.showSaveProgress },
-                set: { newValue in
-                    if !newValue {
-                        auth.dismissSaveProgress()
-                    }
-                }
-            ), onDismiss: {
-                model.presentGuestLinkToastIfNeeded(auth.lastGuestLink)
-            }) {
-                AuthView(mode: .saveProgress)
-                    .environmentObject(auth)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-                    .onAppear {
-                        model.markSaveProgressPromptPresented()
-                    }
-            }
-            .sheet(isPresented: $model.showReminderPrompt) {
-                ReminderOptInView()
-                    .environment(model)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-            .onChange(of: model.sessionSummary?.sessionId) { _, _ in
-                presentPendingSaveProgressIfNeeded()
-            }
-            .onChange(of: model.activeSession == nil && model.sessionSummary == nil) { _, idle in
-                if idle {
-                    presentPendingSaveProgressIfNeeded()
-                }
-            }
             .task {
                 await auth.establishGuestSession()
                 if auth.hasAccessToken {
@@ -515,29 +483,11 @@ struct HomeView: View {
     }
 
     private func presentPendingSaveProgressIfNeeded() {
-        if model.pendingSaveProgressPrompt != nil {
-            guard auth.isGuest else {
-                model.clearPendingSaveProgressPrompt()
-                presentReminderIfNeeded()
-                return
-            }
-            guard !model.showUpload, model.activeSession == nil, model.sessionSummary == nil else { return }
-            auth.presentSaveProgress()
-            return
-        }
-        presentReminderIfNeeded()
-    }
-
-    private func presentReminderIfNeeded() {
-        guard !auth.showSaveProgress else { return }
-        guard model.pendingSaveProgressPrompt == nil else { return }
-        guard !model.showUpload, model.activeSession == nil, model.sessionSummary == nil else { return }
-        if model.reminderManager.shouldPrompt(
+        model.presentPostFlowPromptsIfNeeded(
+            isGuest: auth.isGuest,
             saveProgressVisible: auth.showSaveProgress,
-            saveProgressPending: model.pendingSaveProgressPrompt != nil
-        ) {
-            model.showReminderPrompt = true
-        }
+            presentSaveProgress: { auth.presentSaveProgress() }
+        )
     }
 
     private func pollWhileProcessing() async {
