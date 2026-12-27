@@ -32,18 +32,25 @@ private struct RootView: View {
 
     var body: some View {
         Group {
-            switch auth.state {
-            case .loading:
-                loadingScreen
-            case .unauthenticated:
-                AuthView()
-            case .authenticated:
+            if auth.showsHome {
                 HomeView()
+            } else if case .unauthenticated = auth.state {
+                AuthView()
+            } else {
+                loadingScreen
             }
         }
         .onChange(of: auth.state) { _, newState in
             if case .unauthenticated = newState {
                 model.resetAfterSignOut()
+            }
+            if case .authenticated(let user) = newState, user.provider != .guest {
+                model.noteLinkedAccount()
+            }
+        }
+        .onChange(of: auth.showSaveProgress) { wasShowing, isShowing in
+            if wasShowing && !isShowing && auth.isGuest {
+                model.noteSaveProgressDismissed()
             }
         }
     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SessionSummaryView: View {
     @Environment(AppModel.self) private var model
+    @EnvironmentObject private var auth: AuthManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let summary: SessionCompleteResponse
 
@@ -51,6 +52,9 @@ struct SessionSummaryView: View {
 
                 Button("Done") {
                     model.sessionSummary = nil
+                    model.noteCompletedSession(isGuest: auth.isGuest) {
+                        auth.presentSaveProgress()
+                    }
                     Task { await model.refreshDecks() }
                 }
                 .buttonStyle(DuoButtonStyle(kind: .secondary))
@@ -227,10 +231,22 @@ struct SessionSummaryView: View {
     }
 
     private func practiceMistakes() async {
+        if StarterDeck.isLocalSession(summary.sessionId) {
+            model.startLocalStarterSession(cardIds: reviewCards.map(\.cardId))
+            return
+        }
         await model.startWeaknessSession()
     }
 
     private func practiceAgain() async {
+        if StarterDeck.isLocalSession(summary.sessionId) {
+            if reviewCards.isEmpty {
+                model.startLocalStarterSession()
+            } else {
+                model.startLocalStarterSession(cardIds: reviewCards.map(\.cardId))
+            }
+            return
+        }
         if reviewCards.isEmpty {
             await model.startSession()
         } else {
@@ -271,6 +287,7 @@ struct SessionSummaryView: View {
         )
     )
     .environment(AppModel())
+    .environmentObject(AuthManager())
 }
 
 #Preview("Perfect summary") {
@@ -288,4 +305,5 @@ struct SessionSummaryView: View {
         )
     )
     .environment(AppModel())
+    .environmentObject(AuthManager())
 }

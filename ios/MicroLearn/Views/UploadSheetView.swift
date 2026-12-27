@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct UploadSheetView: View {
     @Environment(AppModel.self) private var model
+    @EnvironmentObject private var auth: AuthManager
     @Environment(\.dismiss) private var dismiss
 
     @State private var title = ""
@@ -244,9 +245,13 @@ struct UploadSheetView: View {
         uploadProgress = 0.18
         defer { isUploading = false }
         do {
+            await auth.establishGuestSession()
             _ = try await work()
             uploadProgress = 1
             await model.refreshDecks()
+            model.noteUploadedRealDeck(isGuest: auth.isGuest) {
+                auth.presentSaveProgress()
+            }
             try? await Task.sleep(for: .milliseconds(450))
             dismiss()
         } catch {
@@ -267,4 +272,5 @@ struct UploadSheetView: View {
 #Preview("Upload") {
     UploadSheetView()
         .environment(AppModel())
+        .environmentObject(AuthManager())
 }
