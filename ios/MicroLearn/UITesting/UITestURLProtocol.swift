@@ -116,6 +116,8 @@ final class UITestAPIStub: @unchecked Sendable {
                 "total_count": weaknesses.count,
                 "weak_topics": weakTopics,
             ])
+        case ("GET", "/v1/revision/concepts"):
+            return json(200, revisionPayload())
         case ("GET", "/v1/stats"):
             return json(200, statsPayload())
         case ("POST", "/v1/events"):
@@ -131,6 +133,12 @@ final class UITestAPIStub: @unchecked Sendable {
             return json(200, Self.weaknessSession)
         case ("POST", _) where path.hasSuffix("/complete"):
             return json(200, completePayload(for: path))
+        case ("PATCH", _) where path.contains("/guess"):
+            return json(200, [
+                "is_correct": true,
+                "explanation": "Marked as a guess for UI testing.",
+                "correct_answer": "Sunlight",
+            ])
         case ("POST", _) where path.contains("/answers"):
             return grade(request)
         default:
@@ -239,6 +247,56 @@ final class UITestAPIStub: @unchecked Sendable {
             return [:]
         }
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    private func revisionPayload() -> [String: Any] {
+        guard !decks.isEmpty else {
+            return [
+                "total_due_count": 0,
+                "total_shaky_count": 0,
+                "decks": [],
+            ]
+        }
+        let deck = decks[0]
+        let shaky = scenario == .weaknesses
+        return [
+            "total_due_count": shaky ? 1 : 0,
+            "total_shaky_count": shaky ? 1 : 0,
+            "decks": [[
+                "deck_id": deck["id"] as? String ?? "uitest-deck",
+                "deck_title": deck["title"] as? String ?? "Photosynthesis Basics",
+                "average_score": shaky ? 28 : 72,
+                "due_count": shaky ? 1 : 0,
+                "concepts": [
+                    [
+                        "concept_id": "uitest-concept-light",
+                        "concept_name": "Light Capture",
+                        "summary": "Chlorophyll absorbs sunlight.",
+                        "mastery_score": shaky ? 28 : 72,
+                        "tier": shaky ? "shaky" : "building",
+                        "is_new": false,
+                        "due_now": shaky,
+                        "miss_count": shaky ? 2 : 0,
+                        "attempts": 3,
+                        "next_review_at": "2026-12-27T12:00:00Z",
+                        "card_ids": ["uitest-mcq"],
+                    ],
+                    [
+                        "concept_id": "uitest-concept-calvin",
+                        "concept_name": "Calvin Cycle",
+                        "summary": "ATP and NADPH fix carbon dioxide into glucose.",
+                        "mastery_score": 86,
+                        "tier": "strong",
+                        "is_new": false,
+                        "due_now": false,
+                        "miss_count": 0,
+                        "attempts": 4,
+                        "next_review_at": "2026-12-30T12:00:00Z",
+                        "card_ids": ["uitest-blank"],
+                    ],
+                ],
+            ]],
+        ]
     }
 
     private func statsPayload() -> [String: Any] {

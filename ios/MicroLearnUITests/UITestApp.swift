@@ -13,6 +13,40 @@ enum UITestApp {
         XCTAssertTrue(app.otherElements["home.habitHeader"].waitForExistence(timeout: timeout)
             || app.staticTexts["home.dueCountBadge"].waitForExistence(timeout: 2)
             || app.otherElements["home.dueCountBadge"].waitForExistence(timeout: 1))
+        XCTAssertTrue(
+            app.buttons["tab.home"].waitForExistence(timeout: 2)
+                || app.tabBars.buttons["Home"].waitForExistence(timeout: 2)
+                || app.descendants(matching: .any)["tab.home"].waitForExistence(timeout: 2)
+        )
+        XCTAssertTrue(
+            app.buttons["tab.review"].exists
+                || app.tabBars.buttons["Revision"].exists
+                || app.descendants(matching: .any)["tab.review"].exists
+        )
+    }
+
+    static func openReviewTab(_ app: XCUIApplication) {
+        if app.buttons["tab.review"].waitForExistence(timeout: 2) {
+            app.buttons["tab.review"].tap()
+        } else if app.tabBars.buttons["Revision"].waitForExistence(timeout: 2) {
+            app.tabBars.buttons["Revision"].tap()
+        } else {
+            let review = app.descendants(matching: .any)["tab.review"]
+            XCTAssertTrue(review.waitForExistence(timeout: 4))
+            review.tap()
+        }
+    }
+
+    static func openHomeTab(_ app: XCUIApplication) {
+        if app.buttons["tab.home"].waitForExistence(timeout: 2) {
+            app.buttons["tab.home"].tap()
+        } else if app.tabBars.buttons["Home"].waitForExistence(timeout: 2) {
+            app.tabBars.buttons["Home"].tap()
+        } else {
+            let home = app.descendants(matching: .any)["tab.home"]
+            XCTAssertTrue(home.waitForExistence(timeout: 4))
+            home.tap()
+        }
     }
 
     static func dismissPostSessionPrompts(_ app: XCUIApplication) {

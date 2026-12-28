@@ -8,7 +8,7 @@ final class MicroLearnE2ETests: XCTestCase {
     func testFirstLaunchShowsHomeStarterDeckAndAuthIsReachableAfterSignOut() {
         let app = UITestApp.launch(scenario: "firstLaunch")
         UITestApp.waitForHome(app)
-        XCTAssertTrue(app.buttons["home.startSession"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["home.dailyMixButton"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["home.deck.starter-deck-active-recall"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["home.uploadNotes"].exists)
         XCTAssertTrue(app.otherElements["home.streakBadge"].waitForExistence(timeout: 4)
@@ -36,7 +36,7 @@ final class MicroLearnE2ETests: XCTestCase {
         XCTAssertTrue(app.buttons["auth.google"].exists)
         app.buttons["auth.guest"].tap()
         UITestApp.waitForHome(app)
-        XCTAssertTrue(app.buttons["home.startSession"].exists)
+        XCTAssertTrue(app.buttons["home.dailyMixButton"].exists)
     }
 
     func testUploadEntryAndPasteFlow() {
@@ -78,7 +78,12 @@ final class MicroLearnE2ETests: XCTestCase {
     func testStarterQuizLoopCoversMCQFillBlankAndConceptCards() {
         let app = UITestApp.launch(scenario: "firstLaunch")
         UITestApp.waitForHome(app)
-        app.buttons["home.startSession"].tap()
+        app.buttons["home.dailyMixButton"].tap()
+        XCTAssertTrue(app.buttons["session.close"].waitForExistence(timeout: 4))
+        app.buttons["session.close"].tap()
+        UITestApp.waitForHome(app)
+
+        app.buttons["home.deck.starter-deck-active-recall"].tap()
         XCTAssertTrue(app.buttons["session.close"].waitForExistence(timeout: 4))
 
         XCTAssertTrue(app.staticTexts["session.mcq.prompt"].waitForExistence(timeout: 4))
@@ -109,7 +114,16 @@ final class MicroLearnE2ETests: XCTestCase {
         app.buttons["home.deck.uitest-deck"].tap()
 
         XCTAssertTrue(app.staticTexts["session.mcq.prompt"].waitForExistence(timeout: 6))
-        UITestApp.answerCurrentCard(app)
+        app.buttons["session.mcq.option.Sunlight"].tap()
+        XCTAssertTrue(app.buttons["session.check"].waitForExistence(timeout: 2))
+        app.buttons["session.check"].tap()
+        XCTAssertTrue(app.buttons["session.guessedButton"].waitForExistence(timeout: 4))
+        app.buttons["session.guessedButton"].tap()
+        XCTAssertTrue(
+            app.staticTexts["Marked as guess — we'll review sooner"].waitForExistence(timeout: 4)
+        )
+        XCTAssertTrue(app.buttons["session.feedbackAction"].waitForExistence(timeout: 4))
+        app.buttons["session.feedbackAction"].tap()
         XCTAssertTrue(app.buttons["session.fill.chip.carbon"].waitForExistence(timeout: 4))
         UITestApp.answerCurrentCard(app)
         XCTAssertTrue(app.buttons["session.concept.gotIt"].waitForExistence(timeout: 4))
@@ -124,22 +138,51 @@ final class MicroLearnE2ETests: XCTestCase {
         UITestApp.waitForHome(app)
     }
 
-    func testWeaknessReviewAndDrillFlow() {
+    func testRevisionTabFiltersRevealAndDrillFlow() {
         let app = UITestApp.launch(scenario: "weaknesses")
         UITestApp.waitForHome(app)
-        XCTAssertTrue(app.buttons["home.weaknesses"].waitForExistence(timeout: 6))
-        app.buttons["home.weaknesses"].tap()
+        UITestApp.openReviewTab(app)
 
-        XCTAssertTrue(app.staticTexts["weaknesses.title"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["What does chlorophyll absorb?"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["weaknesses.reviseAll"].exists)
-        app.buttons["weaknesses.reviseAll"].tap()
+        XCTAssertTrue(app.staticTexts["Revision"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["review.filter.all"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["review.filter.shaky"].exists)
+        XCTAssertTrue(app.buttons["review.filter.due"].exists)
+        XCTAssertTrue(app.buttons["review.filter.mastered"].exists)
+        app.buttons["review.filter.shaky"].tap()
+        app.buttons["review.filter.due"].tap()
+        app.buttons["review.filter.mastered"].tap()
+        app.buttons["review.filter.all"].tap()
 
+        XCTAssertTrue(app.buttons["review.deck.uitest-deck.drillButton"].waitForExistence(timeout: 6))
+        let reveal = app.buttons["review.card.uitest-concept-light.reveal"]
+        XCTAssertTrue(reveal.waitForExistence(timeout: 4))
+        reveal.tap()
+        XCTAssertTrue(app.staticTexts["Chlorophyll absorbs sunlight."].waitForExistence(timeout: 4)
+            || reveal.label.contains("Chlorophyll"))
+
+        let drill = app.buttons["review.card.uitest-concept-light.drillButton"]
+        XCTAssertTrue(drill.waitForExistence(timeout: 4))
+        drill.tap()
         XCTAssertTrue(app.staticTexts["session.mcq.prompt"].waitForExistence(timeout: 6))
         UITestApp.answerCurrentCard(app)
         XCTAssertTrue(app.staticTexts["summary.title"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["summary.nextRoundButton"].exists)
         XCTAssertTrue(app.buttons["summary.doneButton"].exists)
+        app.buttons["summary.doneButton"].tap()
+        UITestApp.dismissPostSessionPrompts(app)
+        UITestApp.openHomeTab(app)
+        UITestApp.waitForHome(app)
+    }
+
+    func testDailyMixCTAStartsARemoteRound() {
+        let app = UITestApp.launch(scenario: "quizRemote")
+        UITestApp.waitForHome(app)
+        XCTAssertTrue(app.buttons["home.dailyMixButton"].waitForExistence(timeout: 4))
+        app.buttons["home.dailyMixButton"].tap()
+        XCTAssertTrue(app.buttons["session.close"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["session.mcq.prompt"].waitForExistence(timeout: 6))
+        app.buttons["session.close"].tap()
+        UITestApp.waitForHome(app)
     }
 
     func testOfflineStateKeepsStarterDeckUsable() {
@@ -147,7 +190,7 @@ final class MicroLearnE2ETests: XCTestCase {
         UITestApp.waitForHome(app)
         XCTAssertTrue(app.staticTexts["home.connectionStatus"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["home.deck.starter-deck-active-recall"].exists)
-        app.buttons["home.startSession"].tap()
+        app.buttons["home.dailyMixButton"].tap()
         XCTAssertTrue(app.buttons["session.close"].waitForExistence(timeout: 4))
         app.buttons["session.close"].tap()
         UITestApp.waitForHome(app)
@@ -157,7 +200,7 @@ final class MicroLearnE2ETests: XCTestCase {
         let app = UITestApp.launch(scenario: "backendError")
         UITestApp.waitForHome(app)
         XCTAssertTrue(app.staticTexts["home.connectionStatus"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["home.startSession"].exists)
+        XCTAssertTrue(app.buttons["home.dailyMixButton"].exists)
         XCTAssertTrue(app.buttons["home.deck.starter-deck-active-recall"].exists)
     }
 }

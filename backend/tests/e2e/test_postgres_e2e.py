@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -9,7 +10,7 @@ from app.main import create_app
 from fastapi.testclient import TestClient
 
 from tests.e2e.helpers import STUDY_PASTE, answer_card, complete_session, guest_headers
-from tests.e2e.postgres_support import fetch_all, fetch_one
+from tests.e2e.postgres_support import connect, fetch_all, fetch_one
 from tests.test_auth import APPLE_AUD, GOOGLE_AUD, _base_claims, _rsa_pair, _runtime_for, _sign
 
 REQUIRED_TABLES = ("users", "decks", "cards", "sessions", "session_answers", "weaknesses", "events")
@@ -188,9 +189,35 @@ def test_fresh_postgres_schema_initialization(postgres_settings: Settings, postg
     for table, columns in {
         "users": {"id", "provider", "provider_sub", "email", "display_name"},
         "decks": {"id", "title", "status", "user_id"},
-        "cards": {"id", "deck_id", "topic", "due", "priority"},
+        "cards": {
+            "id",
+            "deck_id",
+            "topic",
+            "due",
+            "priority",
+            "stability_days",
+            "interval_days",
+            "next_review_at",
+            "consecutive_correct",
+            "last_correct_session_id",
+            "attempts",
+            "correct_count",
+            "miss_count",
+        },
         "sessions": {"id", "card_ids_json", "user_id"},
-        "weaknesses": {"card_id", "deck_id", "miss_count", "resolved", "user_id"},
+        "session_answers": {"id", "session_id", "card_id", "is_correct", "guessed"},
+        "weaknesses": {
+            "card_id",
+            "deck_id",
+            "miss_count",
+            "resolved",
+            "user_id",
+            "stability_days",
+            "interval_days",
+            "next_review_at",
+            "consecutive_correct",
+            "last_correct_session_id",
+        },
         "events": {"id", "event_id", "user_id", "event_name", "session_id", "properties_json"},
     }.items():
         assert columns <= _column_names(postgres_url, table)
@@ -432,6 +459,10 @@ def test_postgres_repeated_miss_increments_weakness_count(
         assert row is not None
         assert int(row["miss_count"]) == 2
         assert int(row["resolved"]) == 0
+        source = Path(__file__).resolve().parents[2] / "app" / "database.py"
+        text = source.read_text(encoding="utf-8")
+        assert "miss_count = weaknesses.miss_count + 1" in text
+        assert "miss_count = miss_count + 1" not in text
 
 
 def test_failed_oauth_does_not_wipe_or_reassign_guest_progress(
@@ -538,3 +569,238 @@ def test_failed_google_auth_does_not_wipe_or_reassign_guest_progress(
         google_users = fetch_all(postgres_url, "SELECT id FROM users WHERE provider = 'google'")
         assert google_users == []
         del private_key
+
+
+SR_CARD_FIELDS = (
+    "stability_days",
+    "interval_days",
+    "next_review_at",
+    "last_reviewed_at",
+    "consecutive_correct",
+    "last_correct_session_id",
+    "attempts",
+    "correct_count",
+    "miss_count",
+)
+
+
+def _card_sr_snapshot(url: str, card_id: str) -> dict[str, Any]:
+    row = fetch_one(
+        url,
+        """
+        SELECT stability_days, interval_days, next_review_at, last_reviewed_at,
+               consecutive_correct, last_correct_session_id, attempts, correct_count, miss_count
+        FROM cards
+        WHERE id = %s
+        """,
+        (card_id,),
+    )
+    assert row is not None
+    return {field: row[field] for field in SR_CARD_FIELDS}
+
+
+def test_postgres_migrates_populated_pre_wave2_database(
+    postgres_settings: Settings, postgres_url: str
+) -> None:
+    with connect(postgres_url) as conn:
+        conn.execute(
+            """
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                provider_sub TEXT NOT NULL,
+                email TEXT,
+                display_name TEXT,
+                created_at TEXT NOT NULL,
+                last_login_at TEXT NOT NULL,
+                UNIQUE (provider, provider_sub)
+            );
+            CREATE TABLE decks (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                source_filename TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                status TEXT NOT NULL,
+                error_message TEXT,
+                stored_path TEXT,
+                extracted_text TEXT,
+                created_at TEXT NOT NULL,
+                user_id TEXT
+            );
+            CREATE TABLE cards (
+                id TEXT PRIMARY KEY,
+                deck_id TEXT NOT NULL,
+                card_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                topic TEXT NOT NULL DEFAULT 'General',
+                priority INTEGER NOT NULL DEFAULT 50,
+                due INTEGER NOT NULL DEFAULT 1,
+                times_seen INTEGER NOT NULL DEFAULT 0,
+                times_correct INTEGER NOT NULL DEFAULT 0,
+                last_seen_at TEXT
+            );
+            CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                deck_id TEXT,
+                deck_title TEXT NOT NULL,
+                card_ids_json TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                completed_at TEXT,
+                elapsed_seconds REAL,
+                retry_of_session_id TEXT,
+                user_id TEXT
+            );
+            CREATE TABLE session_answers (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                card_id TEXT NOT NULL,
+                is_correct INTEGER NOT NULL,
+                answer_json TEXT NOT NULL,
+                explanation TEXT NOT NULL,
+                correct_answer TEXT NOT NULL,
+                answered_at TEXT NOT NULL,
+                UNIQUE (session_id, card_id)
+            );
+            CREATE TABLE weaknesses (
+                card_id TEXT PRIMARY KEY,
+                deck_id TEXT NOT NULL,
+                miss_count INTEGER NOT NULL DEFAULT 0,
+                last_wrong_answer TEXT,
+                last_missed_at TEXT,
+                resolved INTEGER NOT NULL DEFAULT 0,
+                resolved_at TEXT,
+                user_id TEXT
+            );
+            INSERT INTO users (
+                id, provider, provider_sub, email, display_name, created_at, last_login_at
+            ) VALUES (
+                'user-1', 'guest', 'guest-1', NULL, 'Guest',
+                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'
+            );
+            INSERT INTO decks (
+                id, title, source_filename, source_type, status, created_at, user_id
+            ) VALUES (
+                'deck-1', 'Legacy deck', 'notes.txt', 'txt', 'ready',
+                '2026-01-01T00:00:00+00:00', 'user-1'
+            );
+            INSERT INTO cards (
+                id, deck_id, card_type, payload_json, topic, times_seen, times_correct, last_seen_at, due
+            ) VALUES
+            (
+                'card-miss', 'deck-1', 'mcq',
+                '{"id":"card-miss","type":"mcq","explanation":"Missed rule.","topic":"Alpha"}',
+                'Alpha', 1, 0, '2026-01-02T00:00:00+00:00', 1
+            ),
+            (
+                'card-hit', 'deck-1', 'mcq',
+                '{"id":"card-hit","type":"mcq","explanation":"Known rule.","topic":"Beta"}',
+                'Beta', 1, 1, '2026-01-03T00:00:00+00:00', 0
+            );
+            INSERT INTO sessions (
+                id, deck_id, deck_title, card_ids_json, started_at, completed_at, user_id
+            ) VALUES (
+                'sess-1', 'deck-1', 'Legacy deck', '["card-miss","card-hit"]',
+                '2026-01-02T00:00:00+00:00', '2026-01-02T00:10:00+00:00', 'user-1'
+            );
+            INSERT INTO session_answers (
+                id, session_id, card_id, is_correct, answer_json, explanation, correct_answer, answered_at
+            ) VALUES
+            ('ans-1', 'sess-1', 'card-miss', 0, '{}', 'Missed rule.', 'A', '2026-01-02T00:00:00+00:00'),
+            ('ans-2', 'sess-1', 'card-hit', 1, '{}', 'Known rule.', 'A', '2026-01-03T00:00:00+00:00');
+            INSERT INTO weaknesses (
+                card_id, deck_id, miss_count, last_wrong_answer, last_missed_at, resolved, user_id
+            ) VALUES (
+                'card-miss', 'deck-1', 1, 'B', '2026-01-02T00:00:00+00:00', 0, 'user-1'
+            );
+            """
+        )
+
+    db = Database(postgres_settings)
+    missed = db.get_card("card-miss")
+    hit = db.get_card("card-hit")
+    assert missed is not None and hit is not None
+    assert int(missed["attempts"]) == 1
+    assert int(missed["miss_count"]) >= 1
+    assert float(missed["stability_days"]) == 1.0
+    assert int(hit["attempts"]) == 1
+    assert int(hit["correct_count"]) == 1
+    answer = db.get_answer("sess-1", "card-hit")
+    assert answer is not None
+    assert int(answer.get("guessed") or 0) == 0
+    assert "guessed" in _column_names(postgres_url, "session_answers")
+    assert {"stability_days", "next_review_at", "consecutive_correct"} <= _column_names(
+        postgres_url, "cards"
+    )
+
+    db_again = Database(postgres_settings)
+    missed_again = db_again.get_card("card-miss")
+    hit_again = db_again.get_card("card-hit")
+    assert missed_again is not None and hit_again is not None
+    assert int(missed_again["attempts"]) == int(missed["attempts"])
+    assert int(hit_again["correct_count"]) == int(hit["correct_count"])
+    assert missed_again["next_review_at"] == missed["next_review_at"]
+
+
+def test_postgres_guest_linking_preserves_spaced_repetition_fields(
+    postgres_settings: Settings, postgres_url: str
+) -> None:
+    private_key, jwks = _rsa_pair()
+    configured = postgres_settings.model_copy(
+        update={"apple_client_id": APPLE_AUD, "google_client_id": GOOGLE_AUD}
+    )
+    runtime = _runtime_for(configured, apple_jwks=jwks, google_jwks=jwks)
+    app = create_app(configured, auth_runtime=runtime)
+    with TestClient(app) as client:
+        apple_headers = guest_headers(client)
+        apple_progress = _seed_guest_progress(client, apple_headers)
+        apple_before = _card_sr_snapshot(postgres_url, apple_progress["card_id"])
+        assert float(apple_before["stability_days"]) == 1.0
+        assert int(apple_before["miss_count"]) >= 1
+        apple_token = _sign(
+            private_key,
+            _base_claims(
+                issuer="https://appleid.apple.com",
+                audience=APPLE_AUD,
+                subject="pg-apple-sr",
+                email="pg-apple-sr@example.com",
+                name="PG Apple SR",
+            ),
+        )
+        apple_linked = client.post(
+            "/v1/auth/apple",
+            json={"identity_token": apple_token, "full_name": "PG Apple SR"},
+            headers=apple_headers,
+        )
+        assert apple_linked.status_code == 200, apple_linked.text
+        assert apple_linked.json()["guest_linked"] is True
+        assert _card_sr_snapshot(postgres_url, apple_progress["card_id"]) == apple_before
+
+        google_headers = guest_headers(client)
+        google_progress = _seed_guest_progress(client, google_headers)
+        google_before = _card_sr_snapshot(postgres_url, google_progress["card_id"])
+        google_token = _sign(
+            private_key,
+            _base_claims(
+                issuer="https://accounts.google.com",
+                audience=GOOGLE_AUD,
+                subject="pg-google-sr",
+                email="pg-google-sr@example.com",
+                name="PG Google SR",
+            ),
+        )
+        google_linked = client.post(
+            "/v1/auth/google",
+            json={"id_token": google_token},
+            headers=google_headers,
+        )
+        assert google_linked.status_code == 200, google_linked.text
+        assert google_linked.json()["guest_linked"] is True
+        assert _card_sr_snapshot(postgres_url, google_progress["card_id"]) == google_before
+        owned = fetch_one(
+            postgres_url,
+            "SELECT user_id FROM decks WHERE id = %s",
+            (google_progress["deck_id"],),
+        )
+        assert owned is not None
+        assert owned["user_id"] == google_linked.json()["user"]["id"]
+
