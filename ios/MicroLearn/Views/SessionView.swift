@@ -83,6 +83,7 @@ struct SessionView: View {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Close session")
+            .accessibilityIdentifier("session.close")
 
             DuoProgressBar(progress: progress, isCombo: combo >= 3)
         }
@@ -148,6 +149,7 @@ struct SessionView: View {
             .padding(.bottom, 16)
             .background(DuoTheme.snow)
             .accessibilityLabel("Check answer")
+            .accessibilityIdentifier("session.check")
         }
     }
 

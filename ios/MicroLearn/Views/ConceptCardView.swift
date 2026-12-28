@@ -19,6 +19,7 @@ struct ConceptCardView: View {
                     Text(card.title)
                         .duoFont(26, weight: .heavy)
                         .foregroundStyle(DuoTheme.eel)
+                        .accessibilityIdentifier("session.concept.title")
 
                     DuoCardSurface(border: DuoTheme.swan, lip: DuoTheme.swan, radius: 16, lipHeight: 2) {
                         VStack(alignment: .leading, spacing: 16) {
@@ -59,6 +60,7 @@ struct ConceptCardView: View {
                     .buttonStyle(DuoButtonStyle(kind: .outline))
                     .disabled(isSubmitting)
                     .accessibilityLabel("Review again")
+                    .accessibilityIdentifier("session.concept.reviewAgain")
 
                     Button("Got it") {
                         Task { await onRate(.gotIt) }
@@ -66,6 +68,7 @@ struct ConceptCardView: View {
                     .buttonStyle(DuoButtonStyle(kind: .primary))
                     .disabled(isSubmitting)
                     .accessibilityLabel("Got it")
+                    .accessibilityIdentifier("session.concept.gotIt")
                 }
                 .padding(.horizontal, DuoTheme.margin)
                 .padding(.bottom, 16)

@@ -19,7 +19,17 @@ mypy app evals tests
 echo "==> pytest"
 pytest
 
+if [[ -n "${TEST_POSTGRES_URL:-}${DATABASE_URL:-}" ]]; then
+  echo "==> real Postgres E2E enabled"
+else
+  echo "==> real Postgres E2E skipped (set TEST_POSTGRES_URL or DATABASE_URL to enable)"
+fi
+
 echo "==> offline AI evals"
-python -m evals.run_evals
+if command -v python >/dev/null 2>&1; then
+  python -m evals.run_evals
+else
+  python3 -m evals.run_evals
+fi
 
 echo "Verification loop passed."

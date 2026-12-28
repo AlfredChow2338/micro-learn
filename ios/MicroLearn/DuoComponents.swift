@@ -89,6 +89,7 @@ struct DuoOptionCard: View {
         .disabled(!isEnabled)
         .accessibilityLabel(title)
         .accessibilityHint(accessibilityHintText)
+        .accessibilityIdentifier("session.mcq.option.\(title)")
         .accessibilityAddTraits(state == .selected ? [.isSelected] : [])
     }
 
@@ -251,6 +252,7 @@ struct DuoFeedbackBanner: View {
             Button(actionTitle, action: action)
                 .buttonStyle(DuoButtonStyle(kind: isCorrect ? .primary : .danger))
                 .accessibilityLabel(actionTitle)
+                .accessibilityIdentifier("session.feedbackAction")
         }
         .padding(.horizontal, DuoTheme.margin)
         .padding(.top, 20)

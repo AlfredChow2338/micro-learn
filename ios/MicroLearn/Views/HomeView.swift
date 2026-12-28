@@ -94,6 +94,7 @@ struct HomeView: View {
             Text("MicroLearn")
                 .duoFont(28, weight: .heavy)
                 .foregroundStyle(DuoTheme.featherGreen)
+                .accessibilityIdentifier("home.title")
             Spacer()
             Button {
                 Haptics.tap()
@@ -112,6 +113,7 @@ struct HomeView: View {
                     }
             }
             .accessibilityLabel("Override API base URL")
+            .accessibilityIdentifier("home.settings")
         }
         .padding(.horizontal, DuoTheme.margin)
         .padding(.top, 8)
@@ -264,6 +266,7 @@ struct HomeView: View {
                     .frame(width: 64, height: 72)
             }
             .accessibilityLabel("Add material")
+            .accessibilityIdentifier("home.addMaterial")
         }
         .background {
             ZStack(alignment: .bottom) {
@@ -310,6 +313,7 @@ struct HomeView: View {
         .buttonStyle(DuoUploadCTAStyle())
         .accessibilityLabel("Upload notes")
         .accessibilityHint("Turn PDF, TXT, or PNG notes into a 60-second quiz")
+        .accessibilityIdentifier("home.uploadNotes")
     }
 
     private var guestSyncBanner: some View {
@@ -348,6 +352,7 @@ struct HomeView: View {
             .background(DuoTheme.polar)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityLabel(status.message)
+            .accessibilityIdentifier("home.connectionStatus")
     }
 
     private var bannerSummary: String {
@@ -428,6 +433,7 @@ struct HomeView: View {
         .buttonStyle(DuoDeckRowStyle())
         .disabled(deck.status != .ready || deck.cardCount == 0 || model.isStartingSession)
         .accessibilityLabel("\(deck.title), \(statusLabel(deck)), \(deck.cardCount) cards")
+        .accessibilityIdentifier("home.deck.\(deck.id)")
         .overlay(alignment: .bottomLeading) {
             if deck.status == .failed, let message = deck.errorMessage, !message.isEmpty {
                 Text(message)
@@ -448,6 +454,7 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(DuoTheme.cardinalRedSoft)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityIdentifier("home.error")
     }
 
     private func iconName(for source: SourceType) -> String {
@@ -645,6 +652,7 @@ private struct APIOverrideSheet: View {
                     }
                     .buttonStyle(DuoButtonStyle(kind: .danger))
                     .accessibilityLabel("Sign out")
+                    .accessibilityIdentifier("settings.signOut")
 
                     Button("Delete account") {
                         confirmDelete = true

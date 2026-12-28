@@ -354,8 +354,9 @@ final class AuthManager: NSObject, ObservableObject {
     }
 
     private func runGuestBootstrap(epoch: Int) async {
-        var delay: Double = 1
-        for attempt in 0..<6 {
+        var delay: Double = UITestSupport.guestBootstrapDelay
+        let attempts = UITestSupport.guestBootstrapAttempts
+        for attempt in 0..<attempts {
             guard !Task.isCancelled, epoch == sessionEpoch, !isSignedInNonGuest, !accountSignInInFlight else { return }
             do {
                 let response = try await api.signInAsGuest()
@@ -375,7 +376,7 @@ final class AuthManager: NSObject, ObservableObject {
                 default:
                     connectionStatus = .wakingUp
                 }
-                if attempt == 5 {
+                if attempt == attempts - 1 {
                     errorMessage = nil
                     return
                 }
@@ -384,10 +385,10 @@ final class AuthManager: NSObject, ObservableObject {
                     return
                 }
                 connectionStatus = .offline
-                if attempt == 5 { return }
+                if attempt == attempts - 1 { return }
             }
             try? await Task.sleep(for: .seconds(delay))
-            delay = min(delay * 2, 16)
+            delay = min(delay * 2, UITestSupport.isEnabled ? 0.1 : 16)
         }
     }
 

@@ -89,6 +89,7 @@ struct UploadSheetView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Choose PNG from Photos")
+                    .accessibilityIdentifier("upload.png")
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -102,6 +103,7 @@ struct UploadSheetView: View {
                             .scrollContentBackground(.hidden)
                             .frame(minHeight: 140)
                             .padding(10)
+                            .accessibilityIdentifier("upload.pasteEditor")
                         if pasteText.isEmpty {
                             Text("Paste lecture notes, a summary, or a definition list")
                                 .duoFont(17, weight: .medium)
@@ -123,10 +125,13 @@ struct UploadSheetView: View {
                     Text(errorMessage)
                         .duoFont(14, weight: .semibold)
                         .foregroundStyle(DuoTheme.cardinalRedText)
+                        .accessibilityIdentifier("upload.error")
                 }
 
                 Button("Upload paste") {
-                    Task { await uploadPaste() }
+                    Task { @MainActor in
+                        await uploadPaste()
+                    }
                 }
                 .buttonStyle(DuoButtonStyle(kind: .primary))
                 .disabled(pasteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isUploading)
@@ -144,6 +149,7 @@ struct UploadSheetView: View {
             }
             .padding(DuoTheme.margin)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var generatingView: some View {
@@ -189,6 +195,7 @@ struct UploadSheetView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Choose \(title)")
+        .accessibilityIdentifier("upload.\(title.lowercased())")
     }
 
     private func pickerTileLabel(title: String, systemName: String, fill: Color, lip: Color) -> some View {
@@ -265,6 +272,9 @@ struct UploadSheetView: View {
                 await auth.establishGuestSession()
             }
             if !auth.hasAccessToken {
+                await auth.establishGuestSession()
+            }
+            if !auth.hasAccessToken {
                 throw APIClientError.transport(
                     NSError(
                         domain: "MicroLearn",
@@ -287,22 +297,28 @@ struct UploadSheetView: View {
     }
 
     private func withTimeout(seconds: Double, work: @escaping @MainActor () async -> Void) async throws {
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { @MainActor in
+        let timeoutError = APIClientError.transport(
+            NSError(
+                domain: "MicroLearn",
+                code: -1001,
+                userInfo: [NSLocalizedDescriptionKey: "The study server took too long. You can cancel and retry."]
+            )
+        )
+        let gate = TimeoutGate()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let timerTask = Task {
+                do {
+                    try await Task.sleep(for: .seconds(seconds))
+                    gate.finish(.failure(timeoutError), continuation: continuation)
+                } catch {
+                    // The timer is cancelled after the guest session finishes.
+                }
+            }
+            Task { @MainActor in
                 await work()
+                timerTask.cancel()
+                gate.finish(.success(()), continuation: continuation)
             }
-            group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
-                throw APIClientError.transport(
-                    NSError(
-                        domain: "MicroLearn",
-                        code: -1001,
-                        userInfo: [NSLocalizedDescriptionKey: "The study server took too long. You can cancel and retry."]
-                    )
-                )
-            }
-            try await group.next()
-            group.cancelAll()
         }
     }
 
@@ -313,6 +329,19 @@ struct UploadSheetView: View {
                 uploadProgress = min(uploadProgress + 0.08, 0.86)
             }
         }
+    }
+}
+
+private final class TimeoutGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finished = false
+
+    func finish(_ result: Result<Void, Error>, continuation: CheckedContinuation<Void, Error>) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished else { return }
+        finished = true
+        continuation.resume(with: result)
     }
 }
 

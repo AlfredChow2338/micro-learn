@@ -8,6 +8,8 @@ from app.main import create_app
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
 
+pytest_plugins = ["tests.e2e.postgres_support"]
+
 STUDY_TEXT = """Photosynthesis converts light energy into chemical energy in plants.
 Chlorophyll absorbs sunlight mainly in the blue and red wavelengths.
 The Calvin cycle uses ATP and NADPH to fix carbon dioxide into glucose.

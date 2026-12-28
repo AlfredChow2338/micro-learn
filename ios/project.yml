@@ -59,3 +59,30 @@ targets:
               - microlearn
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+  MicroLearnUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: MicroLearnUITests
+    dependencies:
+      - target: MicroLearn
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alfredchow.microlearn.uitests
+        TEST_TARGET_NAME: MicroLearn
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MicroLearn:
+    build:
+      targets:
+        MicroLearn: all
+        MicroLearnUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - MicroLearnUITests
+    archive:
+      config: Release

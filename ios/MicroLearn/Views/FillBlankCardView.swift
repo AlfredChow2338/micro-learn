@@ -176,6 +176,7 @@ struct FillBlankCardView: View {
         .buttonStyle(.plain)
         .disabled(isLocked || isUsed)
         .accessibilityLabel(isUsed ? "Empty chip slot" : "Word chip \(chip)")
+        .accessibilityIdentifier("session.fill.chip.\(chip)")
         .accessibilityHidden(isUsed)
     }
 
