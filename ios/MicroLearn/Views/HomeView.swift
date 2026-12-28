@@ -20,9 +20,6 @@ struct HomeView: View {
                         if let status = auth.connectionStatus {
                             connectionBanner(status)
                         }
-                        if !model.weaknesses.isEmpty {
-                            weaknessesBanner
-                        }
                         if let error = model.homeError {
                             errorBanner(error)
                         }
@@ -33,12 +30,12 @@ struct HomeView: View {
                     .padding(.bottom, 20)
                 }
 
-                Button(model.isStartingSession ? "Starting" : "Start 60s Session") {
+                Button(model.isStartingSession ? "Starting" : "Start 60s Daily Mix") {
                     Task {
                         if model.decks.contains(where: { $0.status == .ready && $0.cardCount > 0 }) {
                             await auth.establishGuestSession()
                         }
-                        await model.startSession()
+                        await model.startDailyMix()
                     }
                 }
                 .buttonStyle(DuoButtonStyle(kind: .primary))
@@ -46,7 +43,8 @@ struct HomeView: View {
                 .padding(.horizontal, DuoTheme.margin)
                 .padding(.top, 8)
                 .padding(.bottom, 16)
-                .accessibilityLabel("Start 60 second session")
+                .accessibilityIdentifier("home.dailyMixButton")
+                .accessibilityLabel("Start 60 second daily mix")
             }
             .background(DuoTheme.snow.ignoresSafeArea())
             .overlay(alignment: .top) {
@@ -66,51 +64,6 @@ struct HomeView: View {
                 UploadSheetView()
                     .environment(model)
                     .environmentObject(auth)
-            }
-            .sheet(isPresented: Binding(
-                get: { auth.showSaveProgress },
-                set: { newValue in
-                    if !newValue {
-                        auth.dismissSaveProgress()
-                    }
-                }
-            ), onDismiss: {
-                model.presentGuestLinkToastIfNeeded(auth.lastGuestLink)
-            }) {
-                AuthView(mode: .saveProgress)
-                    .environmentObject(auth)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-                    .onAppear {
-                        model.markSaveProgressPromptPresented()
-                    }
-            }
-            .sheet(isPresented: $model.showReminderPrompt) {
-                ReminderOptInView()
-                    .environment(model)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-            .navigationDestination(isPresented: $model.showWeaknesses) {
-                WeaknessesView()
-                    .environment(model)
-            }
-            .fullScreenCover(
-                isPresented: Binding(
-                    get: { model.activeSession != nil || model.sessionSummary != nil },
-                    set: { if !$0 { model.closeSession() } }
-                ),
-                onDismiss: presentPendingSaveProgressIfNeeded
-            ) {
-                if let session = model.activeSession {
-                    SessionView(session: session)
-                        .environment(model)
-                        .id(session.sessionId)
-                } else if let summary = model.sessionSummary {
-                    SessionSummaryView(summary: summary)
-                        .environment(model)
-                        .environmentObject(auth)
-                }
             }
             .task {
                 await auth.establishGuestSession()
@@ -397,41 +350,6 @@ struct HomeView: View {
             .accessibilityLabel(status.message)
     }
 
-    private var weaknessesBanner: some View {
-        Button {
-            Haptics.tap()
-            model.showWeaknesses = true
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Weaknesses to review")
-                        .duoFont(13, weight: .heavy)
-                        .tracking(0.6)
-                        .textCase(.uppercase)
-                        .foregroundStyle(DuoTheme.snow)
-                    Text(weaknessSummary)
-                        .duoFont(18, weight: .heavy)
-                        .foregroundStyle(DuoTheme.snow)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 18, weight: .heavy, design: .rounded))
-                    .foregroundStyle(DuoTheme.snow)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(DuoWeaknessBannerStyle())
-        .accessibilityLabel(weaknessSummary)
-    }
-
-    private var weaknessSummary: String {
-        let count = model.weaknesses.count
-        let noun = count == 1 ? "weak concept" : "weak concepts"
-        return "\(count) \(noun) to revise"
-    }
-
     private var bannerSummary: String {
         let deckCount = model.displayedDecks.count
         let cardCount = model.displayedDecks.reduce(0) { $0 + $1.cardCount }
@@ -565,29 +483,11 @@ struct HomeView: View {
     }
 
     private func presentPendingSaveProgressIfNeeded() {
-        if model.pendingSaveProgressPrompt != nil {
-            guard auth.isGuest else {
-                model.clearPendingSaveProgressPrompt()
-                presentReminderIfNeeded()
-                return
-            }
-            guard !model.showUpload, model.activeSession == nil, model.sessionSummary == nil else { return }
-            auth.presentSaveProgress()
-            return
-        }
-        presentReminderIfNeeded()
-    }
-
-    private func presentReminderIfNeeded() {
-        guard !auth.showSaveProgress else { return }
-        guard model.pendingSaveProgressPrompt == nil else { return }
-        guard !model.showUpload, model.activeSession == nil, model.sessionSummary == nil else { return }
-        if model.reminderManager.shouldPrompt(
+        model.presentPostFlowPromptsIfNeeded(
+            isGuest: auth.isGuest,
             saveProgressVisible: auth.showSaveProgress,
-            saveProgressPending: model.pendingSaveProgressPrompt != nil
-        ) {
-            model.showReminderPrompt = true
-        }
+            presentSaveProgress: { auth.presentSaveProgress() }
+        )
     }
 
     private func pollWhileProcessing() async {
@@ -610,23 +510,6 @@ private struct DuoUploadCTAStyle: ButtonStyle {
                 .background {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(DuoTheme.macawBlue)
-                }
-                .offset(y: pressed ? 4 : 0)
-        }
-        .padding(.bottom, 4)
-    }
-}
-
-private struct DuoWeaknessBannerStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed
-        ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(DuoTheme.foxOrangeLip)
-            configuration.label
-                .background {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(DuoTheme.foxOrange)
                 }
                 .offset(y: pressed ? 4 : 0)
         }

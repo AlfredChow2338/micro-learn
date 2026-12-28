@@ -140,6 +140,16 @@ def test_weakness_session_and_correct_answer_resolves(client: TestClient, sample
         _answer_card(client, drill_body["session_id"], card, correct=True)
     _complete(client, drill_body["session_id"])
 
+    still_open = client.get("/v1/weaknesses").json()
+    assert still_open["total_count"] == len(missed_ids)
+
+    second = client.post("/v1/sessions/weaknesses", json={"deck_id": deck["id"], "max_cards": 8})
+    assert second.status_code == 200, second.text
+    second_body = second.json()
+    for card in second_body["cards"]:
+        _answer_card(client, second_body["session_id"], card, correct=True)
+    _complete(client, second_body["session_id"])
+
     cleared = client.get("/v1/weaknesses").json()
     assert cleared["total_count"] == 0
     assert cleared["weaknesses"] == []

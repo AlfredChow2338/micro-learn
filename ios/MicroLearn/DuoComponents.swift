@@ -214,6 +214,7 @@ struct DuoFeedbackBanner: View {
     let detail: String
     var correctAnswer: String? = nil
     var actionTitle: String
+    var accessory: AnyView? = nil
     var action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -241,6 +242,10 @@ struct DuoFeedbackBanner: View {
                     .duoFont(17, weight: .medium)
                     .foregroundStyle(DuoTheme.eel)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let accessory {
+                accessory
             }
 
             Button(actionTitle, action: action)

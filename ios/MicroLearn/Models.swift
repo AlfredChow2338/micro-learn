@@ -194,6 +194,8 @@ struct CreateSessionRequest: Codable, Hashable {
     var deckId: String? = nil
     var retryMissedFromSessionId: String? = nil
     var cardCount: Int = 5
+    var topic: String? = nil
+    var mode: String? = nil
 }
 
 struct SessionPayload: Codable, Hashable {
@@ -207,6 +209,76 @@ struct AnswerRequest: Codable, Hashable {
     var selectedOptionIndex: Int? = nil
     var filledText: String? = nil
     var selfRating: SelfRating? = nil
+    var guessed: Bool = false
+}
+
+struct GuessAnswerRequest: Codable, Hashable {
+    var guessed: Bool = true
+}
+
+enum MasteryTier: String, Codable, Hashable {
+    case shaky
+    case building
+    case strong
+}
+
+struct RevisionConcept: Codable, Identifiable, Hashable {
+    let conceptId: String
+    let conceptName: String
+    let summary: String
+    let masteryScore: Int
+    let tier: MasteryTier
+    let isNew: Bool
+    let dueNow: Bool
+    let missCount: Int
+    let attempts: Int
+    let nextReviewAt: String?
+    let cardIds: [String]
+
+    var id: String { conceptId }
+}
+
+struct RevisionDeck: Codable, Identifiable, Hashable {
+    let deckId: String
+    let deckTitle: String
+    let averageScore: Int
+    let dueCount: Int
+    let concepts: [RevisionConcept]
+
+    var id: String { deckId }
+}
+
+struct RevisionConceptsResponse: Codable, Hashable {
+    let totalDueCount: Int
+    let totalShakyCount: Int
+    let decks: [RevisionDeck]
+}
+
+enum RevisionFilter: String, CaseIterable, Identifiable {
+    case all
+    case shaky
+    case due
+    case strong
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .shaky: return "Shaky"
+        case .due: return "Due"
+        case .strong: return "Strong"
+        }
+    }
+
+    var accessibilityIdentifier: String {
+        switch self {
+        case .all: return "review.filter.all"
+        case .shaky: return "review.filter.shaky"
+        case .due: return "review.filter.due"
+        case .strong: return "review.filter.mastered"
+        }
+    }
 }
 
 struct AnswerResponse: Codable, Hashable {
