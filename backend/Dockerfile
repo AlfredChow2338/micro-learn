@@ -8,7 +8,8 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tesseract-ocr \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser
 
 COPY requirements.txt .
 RUN pip install --upgrade pip \
@@ -16,6 +17,11 @@ RUN pip install --upgrade pip \
 
 COPY app ./app
 COPY evals ./evals
+
+RUN mkdir -p /app/data /app/traces \
+    && chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 8000
 

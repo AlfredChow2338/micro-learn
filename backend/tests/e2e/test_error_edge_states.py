@@ -40,7 +40,7 @@ def test_rejects_unsupported_empty_and_oversized_uploads(client: TestClient, tmp
             "/v1/materials",
             files={"file": ("huge.txt", handle, "text/plain")},
         )
-    assert oversize.status_code == 400
+    assert oversize.status_code == 413
     assert "10 MB" in oversize.json()["detail"]
 
     missing = client.post("/v1/materials", data={"title": "Nothing"})
@@ -78,9 +78,8 @@ def test_corrupted_and_blank_files_fail_generation(client: TestClient, tmp_path:
             "/v1/materials",
             files={"file": ("latin1.txt", handle, "text/plain")},
         )
-    assert encoding_upload.status_code == 200, encoding_upload.text
-    failed_encoding = wait_for_deck(client, encoding_upload.json()["id"])
-    assert failed_encoding["status"] == "failed"
+    assert encoding_upload.status_code == 400
+    assert "UTF-8" in encoding_upload.json()["detail"]
 
 
 def test_session_and_resource_errors(client: TestClient, sample_txt: Path) -> None:

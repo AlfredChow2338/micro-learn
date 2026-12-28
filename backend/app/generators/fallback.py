@@ -145,7 +145,10 @@ def _topic_for_sentence(sentence: str, terms: list[str], topics: list[str]) -> s
 
 def _pick(items: list[str], seed: int, count: int, exclude: set[str] | None = None) -> list[str]:
     blocked = {e.lower() for e in (exclude or set())}
-    ordered = sorted(items, key=lambda item: hashlib.md5(f"{seed}:{item}".encode()).hexdigest())
+    ordered = sorted(
+        items,
+        key=lambda item: hashlib.md5(f"{seed}:{item}".encode(), usedforsecurity=False).hexdigest(),
+    )
     picked: list[str] = []
     for item in ordered:
         if item.lower() in blocked:
@@ -233,7 +236,10 @@ def _mcq(
         if candidate not in options:
             options.append(candidate)
         filler_n += 1
-    options = sorted(options, key=lambda item: hashlib.md5(f"{seed}:{item}".encode()).hexdigest())
+    options = sorted(
+        options,
+        key=lambda item: hashlib.md5(f"{seed}:{item}".encode(), usedforsecurity=False).hexdigest(),
+    )
     correct_index = options.index(correct)
     explanation = _shorten(sentence, 24) or sentence
     return GeneratedMCQ(
@@ -275,7 +281,10 @@ def _fill_blank(sentence: str, terms: list[str], seed: int, index: int, topic: s
         if filler.lower() not in {c.lower() for c in chips}:
             chips.append(filler)
         extra += 1
-    chips = sorted(chips[:4], key=lambda item: hashlib.md5(f"{seed}:{item}".encode()).hexdigest())
+    chips = sorted(
+        chips[:4],
+        key=lambda item: hashlib.md5(f"{seed}:{item}".encode(), usedforsecurity=False).hexdigest(),
+    )
     return GeneratedFillBlank(
         prompt=prompt,
         chips=chips[:4],

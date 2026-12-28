@@ -5,10 +5,19 @@ from typing import Any
 import pytest
 from app.config import Settings
 from app.main import create_app
+from app.rate_limit import reset_rate_limiter
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
 
 pytest_plugins = ["tests.e2e.postgres_support"]
+
+
+@pytest.fixture(autouse=True)
+def _disable_rate_limits_for_existing_suites(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
+    reset_rate_limiter()
+    yield
+    reset_rate_limiter()
 
 STUDY_TEXT = """Photosynthesis converts light energy into chemical energy in plants.
 Chlorophyll absorbs sunlight mainly in the blue and red wavelengths.

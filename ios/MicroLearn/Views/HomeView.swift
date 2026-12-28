@@ -585,6 +585,7 @@ private struct APIOverrideSheet: View {
 
                     reminderSettings
 
+                    #if DEBUG
                     Text("API base URL")
                         .duoFont(20, weight: .heavy)
                         .foregroundStyle(DuoTheme.eel)
@@ -599,6 +600,7 @@ private struct APIOverrideSheet: View {
                     )
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    #endif
 
                     if auth.currentUser?.provider == .guest {
                         Text("Keep your decks")
@@ -632,12 +634,15 @@ private struct APIOverrideSheet: View {
                     }
 
                     Button("Save") {
+                        #if DEBUG
                         model.applyAPIBaseURLOverride()
                         Task { await model.refreshDecks() }
+                        #endif
                         dismiss()
                     }
                     .buttonStyle(DuoButtonStyle(kind: .primary))
 
+                    #if DEBUG
                     Button("Reset") {
                         model.apiBaseURLDraft = ""
                         model.applyAPIBaseURLOverride()
@@ -645,6 +650,7 @@ private struct APIOverrideSheet: View {
                         dismiss()
                     }
                     .buttonStyle(DuoButtonStyle(kind: .outline))
+                    #endif
 
                     Button("Sign out") {
                         auth.signOut()

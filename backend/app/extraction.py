@@ -9,6 +9,12 @@ from pypdf import PdfReader
 
 from app.config import Settings
 
+MAX_PDF_PAGES = 100
+MAX_EXTRACTED_CHARS = 100_000
+MAX_IMAGE_PIXELS = 25_000_000
+
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+
 
 class ExtractionError(ValueError):
     pass
@@ -16,11 +22,11 @@ class ExtractionError(ValueError):
 
 def extract_text(path: Path, source_type: str, settings: Settings) -> str:
     if source_type == "txt":
-        return _extract_txt(path)
+        return _cap_extracted_text(_extract_txt(path))
     if source_type == "pdf":
-        return _extract_pdf(path)
+        return _cap_extracted_text(_extract_pdf(path))
     if source_type == "png":
-        return _extract_png(path, settings)
+        return _cap_extracted_text(_extract_png(path, settings))
     raise ExtractionError(f"Unsupported source type: {source_type}")
 
 
@@ -28,7 +34,13 @@ def extract_pasted_text(text: str) -> str:
     cleaned = text.replace("\x00", "").strip()
     if not cleaned:
         raise ExtractionError("Pasted text is empty")
-    return cleaned
+    return _cap_extracted_text(cleaned)
+
+
+def _cap_extracted_text(text: str) -> str:
+    if len(text) <= MAX_EXTRACTED_CHARS:
+        return text
+    return text[:MAX_EXTRACTED_CHARS]
 
 
 def _extract_txt(path: Path) -> str:
@@ -45,17 +57,36 @@ def _extract_txt(path: Path) -> str:
 def _extract_pdf(path: Path) -> str:
     try:
         reader = PdfReader(str(path))
+        page_count = len(reader.pages)
+        if page_count > MAX_PDF_PAGES:
+            raise ExtractionError("PDF exceeds the 100 page limit")
         pages = [(page.extract_text() or "") for page in reader.pages]
+    except ExtractionError:
+        raise
     except Exception as exc:
-        raise ExtractionError(f"Could not read PDF: {exc}") from exc
+        raise ExtractionError("Could not read PDF") from exc
     cleaned = "\n".join(pages).strip()
     if not cleaned:
         raise ExtractionError("PDF contained no extractable text")
     return cleaned
 
 
+def _assert_png_safe(path: Path) -> None:
+    try:
+        with Image.open(path) as image:
+            image.load()
+            width, height = image.size
+    except Image.DecompressionBombError as exc:
+        raise ExtractionError("Image is too large to process") from exc
+    except Exception as exc:
+        raise ExtractionError("Could not read the PNG image") from exc
+    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+        raise ExtractionError("Image is too large to process")
+
+
 def _extract_png(path: Path, settings: Settings) -> str:
     """Vision/OCR hook: LLM vision when configured, otherwise local Tesseract."""
+    _assert_png_safe(path)
     if settings.llm_enabled:
         try:
             vision_text = _extract_png_with_vision(path, settings)
@@ -71,18 +102,18 @@ def _extract_png_with_ocr(path: Path) -> str:
     try:
         import pytesseract
     except ImportError as exc:
-        raise ExtractionError("pytesseract is required for PNG OCR") from exc
+        raise ExtractionError("PNG OCR is not available") from exc
 
     try:
         with Image.open(path) as image:
             rgb = image.convert("RGB")
             text = pytesseract.image_to_string(rgb)
     except pytesseract.TesseractNotFoundError as exc:
-        raise ExtractionError(
-            "Tesseract OCR is not installed. Install tesseract-ocr to extract PNG text."
-        ) from exc
+        raise ExtractionError("PNG OCR is not available") from exc
+    except Image.DecompressionBombError as exc:
+        raise ExtractionError("Image is too large to process") from exc
     except Exception as exc:
-        raise ExtractionError(f"Could not OCR PNG: {exc}") from exc
+        raise ExtractionError("Could not read the PNG image") from exc
 
     cleaned = (text or "").strip()
     if not cleaned:
