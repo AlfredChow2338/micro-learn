@@ -12,11 +12,12 @@ import jwt
 from fastapi import HTTPException, Request
 from jwt import PyJWKSet
 
-from app.config import Settings
+from app.config import Settings, is_production
 
 logger = logging.getLogger(__name__)
 
 DEV_JWT_SECRET = "microlearn-dev-only-jwt-secret-do-not-use-in-production-32b"
+MIN_JWT_SECRET_BYTES = 32
 ACCESS_TOKEN_TTL = timedelta(days=30)
 OAUTH_STATE_TTL = timedelta(minutes=10)
 APPLE_ISSUER = "https://appleid.apple.com"
@@ -66,15 +67,35 @@ class OAuthSignInResult:
     linked_decks_count: int = 0
 
 
+def _production_jwt_secret_error(secret: str) -> str | None:
+    if not secret:
+        return "AUTH_JWT_SECRET must be set in production"
+    if secret == DEV_JWT_SECRET:
+        return "AUTH_JWT_SECRET must not use the development fallback secret in production"
+    if len(secret.encode("utf-8")) < MIN_JWT_SECRET_BYTES:
+        return "AUTH_JWT_SECRET must be at least 32 bytes in production"
+    return None
+
+
 def jwt_secret(settings: Settings) -> str:
     global _warned_missing_secret
     secret = (settings.auth_jwt_secret or "").strip()
+    if is_production():
+        error = _production_jwt_secret_error(secret)
+        if error:
+            raise RuntimeError(error)
+        return secret
     if secret:
         return secret
     if not _warned_missing_secret:
         logger.warning("AUTH_JWT_SECRET is unset; using a development-only fallback secret")
         _warned_missing_secret = True
     return DEV_JWT_SECRET
+
+
+def ensure_auth_secrets(settings: Settings) -> None:
+    """Fail closed during process startup when production secrets are missing."""
+    jwt_secret(settings)
 
 
 def mint_access_token(user: User, settings: Settings) -> str:
@@ -178,18 +199,23 @@ class JWKSVerifier:
         self._jwks_loaded_at = 0.0
 
     def verify(self, token: str, audience: str | None) -> dict[str, Any]:
+        expected_audience = (audience or "").strip()
+        if not expected_audience:
+            raise AuthError("Identity token audience is not configured")
         try:
             header = jwt.get_unverified_header(token)
         except jwt.InvalidTokenError as exc:
             raise AuthError("Invalid identity token") from exc
         key = self._resolve_key(header.get("kid") if isinstance(header.get("kid"), str) else None)
-        options: dict[str, bool] = {"verify_aud": bool(audience and audience.strip())}
+        options: dict[str, Any] = {
+            "verify_aud": True,
+            "require": ["exp", "iat", "sub"],
+        }
         decode_kwargs: dict[str, Any] = {
             "algorithms": ["RS256"],
             "options": options,
+            "audience": expected_audience,
         }
-        if audience and audience.strip():
-            decode_kwargs["audience"] = audience.strip()
         if len(self.issuers) == 1:
             decode_kwargs["issuer"] = self.issuers[0]
         else:
@@ -202,6 +228,8 @@ class JWKSVerifier:
             raise AuthError("Identity token audience is invalid") from exc
         except jwt.InvalidIssuerError as exc:
             raise AuthError("Identity token issuer is invalid") from exc
+        except jwt.MissingRequiredClaimError as exc:
+            raise AuthError("Identity token is missing a required claim") from exc
         except jwt.InvalidTokenError as exc:
             raise AuthError("Identity token signature is invalid") from exc
         if not isinstance(payload, dict) or not payload.get("sub"):

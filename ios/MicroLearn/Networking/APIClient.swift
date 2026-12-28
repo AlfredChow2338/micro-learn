@@ -29,15 +29,17 @@ enum APIConfig {
     static let releasePlaceholder = "https://micro-learn-l9pa.onrender.com"
 
     static func resolvedBaseURL() -> URL {
+        #if DEBUG
         if let override = UserDefaults.standard.string(forKey: overrideKey),
            let url = URL(string: override),
            !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return url
         }
+        #endif
         if let plist = Bundle.main.object(forInfoDictionaryKey: "API_BASE_URL") as? String,
            let url = URL(string: plist),
            !plist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return url
+            return httpsOnly(url) ?? URL(string: releasePlaceholder)!
         }
         #if DEBUG
         return URL(string: debugDefault)!
@@ -47,12 +49,27 @@ enum APIConfig {
     }
 
     static func setOverride(_ raw: String?) {
+        #if DEBUG
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if trimmed.isEmpty {
             UserDefaults.standard.removeObject(forKey: overrideKey)
         } else {
             UserDefaults.standard.set(trimmed, forKey: overrideKey)
         }
+        #else
+        UserDefaults.standard.removeObject(forKey: overrideKey)
+        #endif
+    }
+
+    private static func httpsOnly(_ url: URL) -> URL? {
+        #if DEBUG
+        return url
+        #else
+        guard url.scheme?.lowercased() == "https" else {
+            return nil
+        }
+        return url
+        #endif
     }
 }
 
@@ -81,8 +98,13 @@ final class APIClient: @unchecked Sendable {
     }
 
     func applyBaseURLOverride(_ raw: String?) {
+        #if DEBUG
         APIConfig.setOverride(raw)
         baseURL = APIConfig.resolvedBaseURL()
+        #else
+        APIConfig.setOverride(nil)
+        baseURL = APIConfig.resolvedBaseURL()
+        #endif
     }
 
     func health() async throws -> HealthResponse {

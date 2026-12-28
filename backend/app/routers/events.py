@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.auth import User, get_current_user
+from app.rate_limit import enforce_events_rate_limit
 from app.schemas import AnalyticsEventsRequest, AnalyticsEventsResponse
 
 router = APIRouter(prefix="/v1", tags=["events"])
@@ -13,6 +14,7 @@ def ingest_events(
     response: Response,
     user: User = Depends(get_current_user),
 ) -> AnalyticsEventsResponse:
+    enforce_events_rate_limit(user)
     payload = []
     for event in body.resolved_events():
         client_ts = event.client_ts.isoformat() if event.client_ts is not None else None

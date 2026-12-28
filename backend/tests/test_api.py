@@ -144,7 +144,7 @@ def test_reject_oversize_file(client: TestClient, tmp_path: Path) -> None:
             "/v1/materials",
             files={"file": ("huge.txt", handle, "text/plain")},
         )
-    assert response.status_code == 400
+    assert response.status_code == 413
     assert "10 MB" in response.json()["detail"]
 
 

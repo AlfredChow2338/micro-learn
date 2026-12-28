@@ -18,6 +18,7 @@ from app.auth import (
     resolve_linkable_guest_user_id,
     validate_app_redirect,
 )
+from app.rate_limit import enforce_guest_rate_limit
 from app.schemas import (
     AppleAuthRequest,
     AuthProvider,
@@ -28,6 +29,15 @@ from app.schemas import (
 )
 
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
+
+PROVIDER_NOT_CONFIGURED = "Provider sign-in is not configured"
+
+
+def _require_provider_client_id(raw: str | None) -> str:
+    audience = (raw or "").strip()
+    if not audience:
+        raise HTTPException(status_code=503, detail=PROVIDER_NOT_CONFIGURED)
+    return audience
 
 
 def _provider(value: str) -> AuthProvider:
@@ -92,7 +102,7 @@ def _claim_name(claims: dict[str, object], fallback: str | None) -> str | None:
 def sign_in_with_apple(body: AppleAuthRequest, request: Request) -> AuthResponse:
     runtime = get_auth_runtime(request)
     settings = request.app.state.settings
-    audience = (settings.apple_client_id or "").strip() or None
+    audience = _require_provider_client_id(settings.apple_client_id)
     try:
         claims = runtime.apple_verifier.verify(body.identity_token, audience)
     except AuthError as exc:
@@ -116,7 +126,7 @@ def sign_in_with_apple(body: AppleAuthRequest, request: Request) -> AuthResponse
 def sign_in_with_google(body: GoogleAuthRequest, request: Request) -> AuthResponse:
     runtime = get_auth_runtime(request)
     settings = request.app.state.settings
-    audience = (settings.google_client_id or "").strip() or None
+    audience = _require_provider_client_id(settings.google_client_id)
     try:
         claims = runtime.google_verifier.verify(body.id_token, audience)
     except AuthError as exc:
@@ -204,7 +214,9 @@ def google_oauth_callback(
         id_token = token_payload.get("id_token")
         if not isinstance(id_token, str) or not id_token:
             raise AuthError("Google token response did not include an id_token")
-        audience = (settings.google_client_id or "").strip() or None
+        audience = (settings.google_client_id or "").strip()
+        if not audience:
+            raise AuthError("Google OAuth is not configured")
         claims = runtime.google_verifier.verify(id_token, audience)
         result = request.app.state.db.complete_oauth_sign_in(
             provider="google",
@@ -245,6 +257,7 @@ def google_oauth_callback(
 
 @router.post("/guest", response_model=AuthResponse)
 def sign_in_as_guest(request: Request) -> AuthResponse:
+    enforce_guest_rate_limit(request)
     user = request.app.state.db.create_guest_user()
     return _auth_response(user, request)
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,8 @@ from app.schemas import (
 )
 from app.spaced import DAILY_MIX_LIMIT, normalize_topic
 from app.titles import sanitize_generated_title, sanitize_topic
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_EXTENSIONS = {".pdf": "pdf", ".txt": "txt", ".png": "png"}
 CONTENT_TYPES = {
@@ -81,6 +84,50 @@ def detect_source_type(filename: str, content_type: str | None) -> str:
     )
 
 
+def validate_upload_bytes(data: bytes, source_type: str) -> None:
+    if source_type == "pdf":
+        if not data.startswith(b"%PDF-"):
+            raise HTTPException(status_code=415, detail="File content does not match a PDF.")
+        return
+    if source_type == "png":
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise HTTPException(status_code=415, detail="File content does not match a PNG.")
+        return
+    if source_type == "txt":
+        if b"\x00" in data:
+            raise HTTPException(status_code=400, detail="TXT files must be UTF-8 text without NUL bytes.")
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(status_code=400, detail="TXT files must be UTF-8 encoded.") from exc
+        return
+    raise HTTPException(
+        status_code=400,
+        detail="Unsupported file type. Upload a .pdf, .txt, or .png file.",
+    )
+
+
+def _safe_deck_error(exc: Exception) -> str:
+    if isinstance(exc, ExtractionError):
+        message = str(exc).strip()
+        if message:
+            return message
+    return "Could not process this material. Please try another file."
+
+
+def _cleanup_stored_upload(db: Database, deck_id: str) -> None:
+    deck = db.get_deck(deck_id)
+    stored = deck.get("stored_path") if deck is not None else None
+    if stored:
+        path = Path(str(stored))
+        try:
+            if path.exists() and path.is_file():
+                path.unlink()
+        except OSError:
+            logger.exception("Failed to delete uploaded source file for deck %s", deck_id)
+    db.clear_deck_stored_path(deck_id)
+
+
 def process_deck(db: Database, settings: Settings, deck_id: str, pasted_text: str | None = None) -> None:
     deck = db.get_deck(deck_id)
     if deck is None:
@@ -102,7 +149,10 @@ def process_deck(db: Database, settings: Settings, deck_id: str, pasted_text: st
         db.insert_cards(deck_id, payloads)
         db.mark_deck_ready(deck_id, text, title=title)
     except Exception as exc:
-        db.mark_deck_failed(deck_id, str(exc))
+        logger.exception("Deck %s processing failed", deck_id)
+        db.mark_deck_failed(deck_id, _safe_deck_error(exc))
+    finally:
+        _cleanup_stored_upload(db, deck_id)
 
 
 def create_session(

@@ -401,8 +401,13 @@ final class AppModel {
 
     @MainActor
     func applyAPIBaseURLOverride() {
+        #if DEBUG
         api.applyBaseURLOverride(apiBaseURLDraft)
         apiBaseURLDraft = api.baseURL.absoluteString
+        #else
+        api.applyBaseURLOverride(nil)
+        apiBaseURLDraft = api.baseURL.absoluteString
+        #endif
         showAPIOverride = false
     }
 

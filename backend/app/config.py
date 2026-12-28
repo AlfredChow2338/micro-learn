@@ -1,9 +1,17 @@
+import os
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
+
+
+def is_production() -> bool:
+    """Return True when running on Render or ENVIRONMENT=production."""
+    if (os.getenv("RENDER") or "").strip():
+        return True
+    return (os.getenv("ENVIRONMENT") or "").strip().lower() == "production"
 
 
 class Settings(BaseSettings):
@@ -23,6 +31,7 @@ class Settings(BaseSettings):
     google_client_secret: str | None = None
     google_redirect_uri: str | None = None
     database_url: str | None = None
+    cors_allowed_origins: str | None = None
 
     @property
     def db_path(self) -> Path:

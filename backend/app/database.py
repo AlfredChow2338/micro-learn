@@ -130,13 +130,14 @@ CREATE TABLE IF NOT EXISTS weaknesses (
 
 CREATE TABLE IF NOT EXISTS events (
     id TEXT PRIMARY KEY,
-    event_id TEXT NOT NULL UNIQUE,
+    event_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
     event_name TEXT NOT NULL,
     session_id TEXT,
     properties_json TEXT NOT NULL,
     client_ts TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, event_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
@@ -409,19 +410,21 @@ class Database:
             """
             CREATE TABLE IF NOT EXISTS events (
                 id TEXT PRIMARY KEY,
-                event_id TEXT NOT NULL UNIQUE,
+                event_id TEXT NOT NULL,
                 user_id TEXT NOT NULL,
                 event_name TEXT NOT NULL,
                 session_id TEXT,
                 properties_json TEXT NOT NULL,
                 client_ts TEXT,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                UNIQUE (user_id, event_id)
             );
             CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_sessions_user_completed ON sessions(user_id, completed_at);
             """
         )
         self._migrate_spaced_repetition(conn)
+        self._migrate_events_uniqueness(conn)
 
     def _migrate_spaced_repetition(self, conn: CompatConnection) -> None:
         for column, sqlite_ddl, postgres_ddl in SR_CARD_COLUMNS:
@@ -442,6 +445,97 @@ class Database:
                 """
             )
             self._backfill_spaced_repetition(conn)
+
+    def _migrate_events_uniqueness(self, conn: CompatConnection) -> None:
+        if not _table_exists(conn, "events"):
+            return
+        if conn.dialect == "sqlite":
+            self._migrate_sqlite_events_uniqueness(conn)
+            return
+        self._migrate_postgres_events_uniqueness(conn)
+
+    def _sqlite_unique_column_sets(self, conn: CompatConnection, table: str) -> list[tuple[str, ...]]:
+        unique_sets: list[tuple[str, ...]] = []
+        for raw in conn.execute(f"PRAGMA index_list({table})").fetchall():
+            index = _row_mapping(raw)
+            if int(index.get("unique") or 0) != 1:
+                continue
+            name = str(index["name"])
+            columns = tuple(
+                str(_row_mapping(info)["name"])
+                for info in conn.execute(f"PRAGMA index_info({name})").fetchall()
+            )
+            unique_sets.append(columns)
+        return unique_sets
+
+    def _migrate_sqlite_events_uniqueness(self, conn: CompatConnection) -> None:
+        unique_sets = self._sqlite_unique_column_sets(conn, "events")
+        if ("user_id", "event_id") in unique_sets and ("event_id",) not in unique_sets:
+            return
+        conn.execute(
+            """
+            CREATE TABLE events_user_scoped (
+                id TEXT PRIMARY KEY,
+                event_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                event_name TEXT NOT NULL,
+                session_id TEXT,
+                properties_json TEXT NOT NULL,
+                client_ts TEXT,
+                created_at TEXT NOT NULL,
+                UNIQUE (user_id, event_id)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO events_user_scoped (
+                id, event_id, user_id, event_name, session_id,
+                properties_json, client_ts, created_at
+            )
+            SELECT id, event_id, user_id, event_name, session_id,
+                   properties_json, client_ts, created_at
+            FROM events
+            """
+        )
+        conn.execute("DROP TABLE events")
+        conn.execute("ALTER TABLE events_user_scoped RENAME TO events")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, created_at)")
+
+    def _migrate_postgres_events_uniqueness(self, conn: CompatConnection) -> None:
+        rows = conn.execute(
+            """
+            SELECT tc.constraint_name, kcu.column_name
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+              ON tc.constraint_name = kcu.constraint_name
+             AND tc.table_schema = kcu.table_schema
+            WHERE tc.table_schema = 'public'
+              AND tc.table_name = 'events'
+              AND tc.constraint_type = 'UNIQUE'
+            ORDER BY tc.constraint_name, kcu.ordinal_position
+            """
+        ).fetchall()
+        columns_by_constraint: dict[str, list[str]] = {}
+        for raw in rows:
+            mapping = _row_mapping(raw)
+            name = str(mapping["constraint_name"])
+            columns_by_constraint.setdefault(name, []).append(str(mapping["column_name"]))
+        has_composite = False
+        for name, columns in columns_by_constraint.items():
+            if columns == ["event_id"]:
+                if not name.replace("_", "").isalnum():
+                    raise RuntimeError("Unexpected events unique constraint name")
+                conn.execute(f"ALTER TABLE events DROP CONSTRAINT IF EXISTS {name}")
+            elif columns == ["user_id", "event_id"]:
+                has_composite = True
+        if not has_composite:
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_events_user_event_id
+                ON events (user_id, event_id)
+                """
+            )
 
     def _backfill_spaced_repetition(self, conn: CompatConnection) -> None:
         if not _table_exists(conn, "cards"):
@@ -733,6 +827,13 @@ class Database:
             "UPDATE weaknesses SET user_id = ? WHERE user_id = ?",
             (target_user_id, guest_user_id),
         )
+        cur.execute("SELECT event_id FROM events WHERE user_id = ?", (target_user_id,))
+        target_event_ids = [str(_row_mapping(row)["event_id"]) for row in cur.fetchall()]
+        for event_id in target_event_ids:
+            cur.execute(
+                "DELETE FROM events WHERE user_id = ? AND event_id = ?",
+                (guest_user_id, event_id),
+            )
         cur.execute(
             "UPDATE events SET user_id = ? WHERE user_id = ?",
             (target_user_id, guest_user_id),
@@ -760,18 +861,18 @@ class Database:
             if session_ids:
                 placeholders = ",".join("?" for _ in session_ids)
                 cur.execute(
-                    f"DELETE FROM session_answers WHERE session_id IN ({placeholders})",
+                    f"DELETE FROM session_answers WHERE session_id IN ({placeholders})",  # nosec B608
                     tuple(session_ids),
                 )
             cur.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             if deck_ids:
                 placeholders = ",".join("?" for _ in deck_ids)
                 cur.execute(
-                    f"DELETE FROM weaknesses WHERE deck_id IN ({placeholders}) OR user_id = ?",
+                    f"DELETE FROM weaknesses WHERE deck_id IN ({placeholders}) OR user_id = ?",  # nosec B608
                     (*deck_ids, user_id),
                 )
                 cur.execute(
-                    f"DELETE FROM cards WHERE deck_id IN ({placeholders})",
+                    f"DELETE FROM cards WHERE deck_id IN ({placeholders})",  # nosec B608
                     tuple(deck_ids),
                 )
             else:
@@ -871,6 +972,10 @@ class Database:
     def update_deck_title(self, deck_id: str, title: str) -> None:
         with self.cursor() as cur:
             cur.execute("UPDATE decks SET title = ? WHERE id = ?", (title, deck_id))
+
+    def clear_deck_stored_path(self, deck_id: str) -> None:
+        with self.cursor() as cur:
+            cur.execute("UPDATE decks SET stored_path = NULL WHERE id = ?", (deck_id,))
 
     def mark_deck_failed(self, deck_id: str, error_message: str) -> None:
         with self.cursor() as cur:
@@ -1537,7 +1642,7 @@ class Database:
                 SELECT * FROM session_answers
                 WHERE card_id IN ({placeholders})
                 ORDER BY answered_at ASC
-                """,
+                """,  # nosec B608
                 tuple(card_ids),
             )
             return [dict(row) for row in cur.fetchall()]
@@ -1570,7 +1675,7 @@ class Database:
                 id, event_id, user_id, event_name, session_id,
                 properties_json, client_ts, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (event_id) DO NOTHING
+            ON CONFLICT (user_id, event_id) DO NOTHING
             """
             if self.dialect == "postgres"
             else """
@@ -1586,7 +1691,7 @@ class Database:
                 cur.execute(
                     insert_sql,
                     (
-                        event_id,
+                        new_id(),
                         event_id,
                         user_id,
                         str(event["event_name"]),

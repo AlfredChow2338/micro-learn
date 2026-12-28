@@ -16,6 +16,9 @@ ruff check app evals tests
 echo "==> mypy (strict)"
 mypy app evals tests
 
+echo "==> bandit"
+bandit -r app -ll
+
 echo "==> pytest"
 pytest
 
