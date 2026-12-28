@@ -157,14 +157,18 @@ final class MicroLearnE2ETests: XCTestCase {
         let reveal = app.buttons["review.card.uitest-concept-light.reveal"]
         XCTAssertTrue(reveal.waitForExistence(timeout: 4))
         reveal.tap()
-        XCTAssertTrue(app.staticTexts["Chlorophyll absorbs sunlight."].waitForExistence(timeout: 4)
-            || reveal.label.contains("Chlorophyll"))
+        XCTAssertTrue(reveal.waitForExistence(timeout: 4))
+        XCTAssertTrue(
+            reveal.label.contains("Chlorophyll")
+                || app.staticTexts["Chlorophyll absorbs sunlight."].waitForExistence(timeout: 2),
+            "Reveal did not expose the concept summary. Label: \(reveal.label)"
+        )
 
         let drill = app.buttons["review.card.uitest-concept-light.drillButton"]
         XCTAssertTrue(drill.waitForExistence(timeout: 4))
         drill.tap()
         XCTAssertTrue(app.staticTexts["session.mcq.prompt"].waitForExistence(timeout: 6))
-        UITestApp.answerCurrentCard(app)
+        UITestApp.finishVisibleSession(app, cardCount: 3)
         XCTAssertTrue(app.staticTexts["summary.title"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["summary.nextRoundButton"].exists)
         XCTAssertTrue(app.buttons["summary.doneButton"].exists)
