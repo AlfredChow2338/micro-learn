@@ -8,7 +8,7 @@ from app.auth import AuthRuntime
 from app.clock import Clock, SystemClock
 from app.config import Settings, get_settings
 from app.database import Database
-from app.routers import auth, decks, events, health, materials, revision, sessions, stats, weaknesses
+from app.routers import auth, decks, events, health, materials, preferences, revision, sessions, stats, weaknesses
 
 
 def create_app(
@@ -43,6 +43,7 @@ def create_app(
     app.include_router(decks.router)
     app.include_router(materials.router)
     app.include_router(sessions.router)
+    app.include_router(preferences.router)
     app.include_router(weaknesses.router)
     app.include_router(revision.router)
     app.include_router(stats.router)

@@ -267,6 +267,7 @@ struct DuoStatCard: View {
     let title: String
     let value: String
     var kind: DuoButtonKind = .primary
+    var valueSize: CGFloat = 28
 
     var body: some View {
         VStack(spacing: 0) {
@@ -278,7 +279,10 @@ struct DuoStatCard: View {
                 .padding(.vertical, 8)
 
             Text(value)
-                .duoFont(28, weight: .heavy)
+                .duoFont(valueSize, weight: .heavy)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.7)
+                .lineLimit(2)
                 .foregroundStyle(kind.fill)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 18)

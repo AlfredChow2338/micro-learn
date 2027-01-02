@@ -31,6 +31,49 @@ struct Deck: Codable, Identifiable, Hashable {
     let dueCount: Int
     let createdAt: String
     let errorMessage: String?
+    var isStarter: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, sourceFilename, sourceType, status, cardCount, dueCount, createdAt, errorMessage, isStarter
+    }
+
+    init(
+        id: String,
+        title: String,
+        sourceFilename: String,
+        sourceType: SourceType,
+        status: DeckStatus,
+        cardCount: Int,
+        dueCount: Int,
+        createdAt: String,
+        errorMessage: String?,
+        isStarter: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.sourceFilename = sourceFilename
+        self.sourceType = sourceType
+        self.status = status
+        self.cardCount = cardCount
+        self.dueCount = dueCount
+        self.createdAt = createdAt
+        self.errorMessage = errorMessage
+        self.isStarter = isStarter
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        sourceFilename = try container.decode(String.self, forKey: .sourceFilename)
+        sourceType = try container.decode(SourceType.self, forKey: .sourceType)
+        status = try container.decode(DeckStatus.self, forKey: .status)
+        cardCount = try container.decode(Int.self, forKey: .cardCount)
+        dueCount = try container.decode(Int.self, forKey: .dueCount)
+        createdAt = try container.decode(String.self, forKey: .createdAt)
+        errorMessage = try container.decodeIfPresent(String.self, forKey: .errorMessage)
+        isStarter = try container.decodeIfPresent(Bool.self, forKey: .isStarter) ?? false
+    }
 }
 
 struct DeckListResponse: Codable, Hashable {
@@ -210,6 +253,11 @@ struct AnswerRequest: Codable, Hashable {
     var filledText: String? = nil
     var selfRating: SelfRating? = nil
     var guessed: Bool = false
+    var elapsedSeconds: Int? = nil
+}
+
+struct CompleteSessionRequest: Codable, Hashable {
+    var elapsedSeconds: Int? = nil
 }
 
 struct GuessAnswerRequest: Codable, Hashable {
@@ -285,6 +333,26 @@ struct AnswerResponse: Codable, Hashable {
     let isCorrect: Bool
     let explanation: String
     let correctAnswer: String
+    var savedOffline: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case isCorrect, explanation, correctAnswer
+    }
+
+    init(isCorrect: Bool, explanation: String, correctAnswer: String, savedOffline: Bool = false) {
+        self.isCorrect = isCorrect
+        self.explanation = explanation
+        self.correctAnswer = correctAnswer
+        self.savedOffline = savedOffline
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isCorrect = try container.decode(Bool.self, forKey: .isCorrect)
+        explanation = try container.decode(String.self, forKey: .explanation)
+        correctAnswer = try container.decode(String.self, forKey: .correctAnswer)
+        savedOffline = false
+    }
 }
 
 struct MissedItem: Codable, Identifiable, Hashable {
@@ -362,6 +430,8 @@ struct SessionCompleteResponse: Codable, Hashable {
     let missedItems: [MissedItem]
     var missedCards: [MissedCardItem] = []
     var topicBreakdown: [TopicBreakdownItem] = []
+    var savedOffline: Bool = false
+    var isPendingSync: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case sessionId, totalCards, correctCount, elapsedSeconds, missedItems, missedCards, topicBreakdown
@@ -374,7 +444,9 @@ struct SessionCompleteResponse: Codable, Hashable {
         elapsedSeconds: Double,
         missedItems: [MissedItem],
         missedCards: [MissedCardItem] = [],
-        topicBreakdown: [TopicBreakdownItem] = []
+        topicBreakdown: [TopicBreakdownItem] = [],
+        savedOffline: Bool = false,
+        isPendingSync: Bool = false
     ) {
         self.sessionId = sessionId
         self.totalCards = totalCards
@@ -383,6 +455,8 @@ struct SessionCompleteResponse: Codable, Hashable {
         self.missedItems = missedItems
         self.missedCards = missedCards
         self.topicBreakdown = topicBreakdown
+        self.savedOffline = savedOffline
+        self.isPendingSync = isPendingSync
     }
 
     init(from decoder: Decoder) throws {
@@ -394,6 +468,8 @@ struct SessionCompleteResponse: Codable, Hashable {
         missedItems = try container.decode([MissedItem].self, forKey: .missedItems)
         missedCards = try container.decodeIfPresent([MissedCardItem].self, forKey: .missedCards) ?? []
         topicBreakdown = try container.decodeIfPresent([TopicBreakdownItem].self, forKey: .topicBreakdown) ?? []
+        savedOffline = false
+        isPendingSync = false
     }
 }
 
@@ -604,4 +680,249 @@ struct HabitStats: Codable, Hashable {
     let dailyGoal: Int
     let dailyGoalMet: Bool
     let dueCount: Int
+}
+
+enum SessionStatus: String, Codable, Hashable {
+    case inProgress = "in_progress"
+    case completed
+    case abandoned
+}
+
+struct HistoryTopicBreakdownItem: Codable, Hashable, Identifiable {
+    let topic: String
+    let correct: Int
+    let total: Int
+
+    var id: String { topic }
+}
+
+struct SessionHistoryItem: Codable, Hashable, Identifiable {
+    let sessionId: String
+    let deckId: String?
+    let deckTitle: String
+    let mode: String
+    let status: SessionStatus
+    let startedAt: String
+    let completedAt: String?
+    let correctCount: Int
+    let answeredCount: Int
+    let totalCards: Int
+    let accuracyPct: Int
+    let elapsedSeconds: Int
+    var topicBreakdown: [HistoryTopicBreakdownItem] = []
+
+    var id: String { sessionId }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId, deckId, deckTitle, mode, status, startedAt, completedAt
+        case correctCount, answeredCount, totalCards, accuracyPct, elapsedSeconds, topicBreakdown
+    }
+
+    init(
+        sessionId: String,
+        deckId: String?,
+        deckTitle: String,
+        mode: String,
+        status: SessionStatus,
+        startedAt: String,
+        completedAt: String?,
+        correctCount: Int,
+        answeredCount: Int,
+        totalCards: Int,
+        accuracyPct: Int,
+        elapsedSeconds: Int,
+        topicBreakdown: [HistoryTopicBreakdownItem] = []
+    ) {
+        self.sessionId = sessionId
+        self.deckId = deckId
+        self.deckTitle = deckTitle
+        self.mode = mode
+        self.status = status
+        self.startedAt = startedAt
+        self.completedAt = completedAt
+        self.correctCount = correctCount
+        self.answeredCount = answeredCount
+        self.totalCards = totalCards
+        self.accuracyPct = accuracyPct
+        self.elapsedSeconds = elapsedSeconds
+        self.topicBreakdown = topicBreakdown
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try container.decode(String.self, forKey: .sessionId)
+        deckId = try container.decodeIfPresent(String.self, forKey: .deckId)
+        deckTitle = try container.decode(String.self, forKey: .deckTitle)
+        mode = try container.decodeIfPresent(String.self, forKey: .mode) ?? "deck"
+        status = try container.decodeIfPresent(SessionStatus.self, forKey: .status) ?? .completed
+        startedAt = try container.decode(String.self, forKey: .startedAt)
+        completedAt = try container.decodeIfPresent(String.self, forKey: .completedAt)
+        correctCount = try container.decode(Int.self, forKey: .correctCount)
+        answeredCount = try container.decode(Int.self, forKey: .answeredCount)
+        totalCards = try container.decode(Int.self, forKey: .totalCards)
+        accuracyPct = try container.decode(Int.self, forKey: .accuracyPct)
+        elapsedSeconds = try container.decodeIfPresent(Int.self, forKey: .elapsedSeconds) ?? 0
+        topicBreakdown = try container.decodeIfPresent([HistoryTopicBreakdownItem].self, forKey: .topicBreakdown) ?? []
+    }
+}
+
+struct SessionHistoryResponse: Codable, Hashable {
+    let sessions: [SessionHistoryItem]
+    let total: Int
+    let limit: Int
+    let offset: Int
+}
+
+struct SessionReviewItem: Codable, Hashable, Identifiable {
+    let cardId: String
+    let cardType: String
+    let topic: String
+    let prompt: String
+    var options: [String] = []
+    let submittedAnswer: String?
+    let correctAnswer: String
+    let explanation: String
+    let isCorrect: Bool?
+    var guessed: Bool = false
+    let answeredAt: String?
+
+    var id: String { cardId }
+
+    enum CodingKeys: String, CodingKey {
+        case cardId, cardType, topic, prompt, options, submittedAnswer
+        case correctAnswer, explanation, isCorrect, guessed, answeredAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cardId = try container.decode(String.self, forKey: .cardId)
+        cardType = try container.decode(String.self, forKey: .cardType)
+        topic = try container.decodeIfPresent(String.self, forKey: .topic) ?? "General"
+        prompt = try container.decode(String.self, forKey: .prompt)
+        options = try container.decodeIfPresent([String].self, forKey: .options) ?? []
+        submittedAnswer = try container.decodeIfPresent(String.self, forKey: .submittedAnswer)
+        correctAnswer = try container.decode(String.self, forKey: .correctAnswer)
+        explanation = try container.decode(String.self, forKey: .explanation)
+        isCorrect = try container.decodeIfPresent(Bool.self, forKey: .isCorrect)
+        guessed = try container.decodeIfPresent(Bool.self, forKey: .guessed) ?? false
+        answeredAt = try container.decodeIfPresent(String.self, forKey: .answeredAt)
+    }
+}
+
+struct SessionDetailResponse: Codable, Hashable {
+    let sessionId: String
+    let deckId: String?
+    let deckTitle: String
+    let mode: String
+    let status: SessionStatus
+    let startedAt: String
+    let completedAt: String?
+    let correctCount: Int
+    let answeredCount: Int
+    let totalCards: Int
+    let accuracyPct: Int
+    let elapsedSeconds: Int
+    var topicBreakdown: [HistoryTopicBreakdownItem] = []
+    var items: [SessionReviewItem] = []
+
+    var missedCardIds: [String] {
+        items.compactMap { item in
+            if item.isCorrect == false { return item.cardId }
+            return nil
+        }
+    }
+}
+
+struct ActiveSessionAnswer: Codable, Hashable {
+    let cardId: String
+    let isCorrect: Bool
+    let explanation: String
+    let correctAnswer: String
+    var guessed: Bool = false
+    var submittedAnswer: String = ""
+    let answeredAt: String?
+}
+
+struct ActiveSessionOut: Codable, Hashable {
+    let sessionId: String
+    let deckId: String?
+    let deckTitle: String
+    let mode: String
+    let status: SessionStatus
+    let startedAt: String
+    let cards: [ExerciseCard]
+    var answers: [ActiveSessionAnswer] = []
+    let answeredCount: Int
+    let totalCards: Int
+    var elapsedSeconds: Int = 0
+
+    var payload: SessionPayload {
+        SessionPayload(sessionId: sessionId, deckTitle: deckTitle, cards: cards)
+    }
+
+    var nextUnansweredIndex: Int {
+        let answered = Set(answers.map(\.cardId))
+        return cards.firstIndex(where: { !answered.contains($0.id) }) ?? max(cards.count - 1, 0)
+    }
+}
+
+struct ActiveSessionResponse: Codable, Hashable {
+    let session: ActiveSessionOut?
+}
+
+struct AbandonSessionResponse: Codable, Hashable {
+    let sessionId: String
+    let status: String
+}
+
+struct UserPreferences: Codable, Hashable {
+    var dailyGoalRounds: Int = 1
+    var reminderEnabled: Bool = false
+    var reminderHour: Int = 8
+    var reminderMinute: Int = 30
+    var timezone: String = "UTC"
+    var updatedAt: String? = nil
+}
+
+struct StarterSyncCard: Codable, Hashable {
+    let id: String
+    let type: String
+    let topic: String
+    var prompt: String? = nil
+    var options: [String]? = nil
+    var chips: [String]? = nil
+    var title: String? = nil
+    var explanation: String = ""
+    var ruleOfThumb: String? = nil
+    var correctIndex: Int? = nil
+    var correctAnswer: String? = nil
+}
+
+struct StarterSyncAnswer: Codable, Hashable {
+    let cardId: String
+    var selectedOptionIndex: Int? = nil
+    var filledText: String? = nil
+    var selfRating: SelfRating? = nil
+    var guessed: Bool = false
+    let isCorrect: Bool
+    var submittedAnswer: String = ""
+    var answeredAt: String? = nil
+}
+
+struct StarterSessionSyncRequest: Codable, Hashable {
+    let clientSessionId: String
+    var deckTitle: String = StarterDeck.title
+    let cards: [StarterSyncCard]
+    let answers: [StarterSyncAnswer]
+    var elapsedSeconds: Int = 0
+    var startedAt: String? = nil
+    let completedAt: String
+}
+
+struct StarterSessionSyncResponse: Codable, Hashable {
+    let sessionId: String
+    let clientSessionId: String
+    let created: Bool
+    let deckId: String
+    let status: String
 }

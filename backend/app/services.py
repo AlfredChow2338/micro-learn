@@ -182,12 +182,19 @@ def create_session(
         if not selected:
             raise HTTPException(status_code=400, detail="No cards available for a session")
 
+    if retry_id:
+        mode = "retry_missed"
+    elif body.mode == "daily_mix":
+        mode = "daily_mix"
+    else:
+        mode = "deck"
     session = db.create_session(
         deck_id=deck_id,
         deck_title=deck_title,
         card_ids=[card["id"] for card in selected],
         retry_of_session_id=retry_id,
         user_id=user_id,
+        mode=mode,
     )
     return SessionOut(
         session_id=session["id"],
@@ -233,6 +240,7 @@ def create_weakness_session(db: Database, body: WeaknessSessionRequest, user_id:
         deck_title=deck_title,
         card_ids=[card["id"] for card in selected],
         user_id=user_id,
+        mode="weaknesses",
     )
     return SessionOut(
         session_id=session["id"],
@@ -309,12 +317,21 @@ def grade_answer(
     session = db.get_session(session_id, user_id=user_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    if session.get("completed_at"):
-        raise HTTPException(status_code=409, detail="Session already completed")
     if body.card_id not in session["card_ids"]:
         raise HTTPException(status_code=400, detail="Card is not part of this session")
-    if db.get_answer(session_id, body.card_id):
-        raise HTTPException(status_code=409, detail="Card already answered")
+    existing = db.get_answer(session_id, body.card_id)
+    if existing is not None:
+        if body.elapsed_seconds is not None:
+            db.touch_session(session_id, elapsed_seconds=body.elapsed_seconds, now=now)
+        return AnswerResponse(
+            is_correct=bool(int(existing.get("is_correct") or 0)),
+            explanation=str(existing.get("explanation") or ""),
+            correct_answer=str(existing.get("correct_answer") or ""),
+        )
+    if session.get("status") == "abandoned":
+        raise HTTPException(status_code=409, detail="Session already abandoned")
+    if session.get("completed_at") or session.get("status") == "completed":
+        raise HTTPException(status_code=409, detail="Session already completed")
 
     card = db.get_card(body.card_id)
     if card is None:
@@ -357,6 +374,7 @@ def grade_answer(
         guessed=bool(body.guessed) and is_correct,
         now=now,
     )
+    db.touch_session(session_id, elapsed_seconds=body.elapsed_seconds, now=now)
     return AnswerResponse(
         is_correct=is_correct,
         explanation=explanation,
@@ -392,18 +410,32 @@ def mark_answer_guessed(
     )
 
 
-def complete_session(db: Database, session_id: str, user_id: str) -> SessionCompleteResponse:
+def complete_session(
+    db: Database,
+    session_id: str,
+    user_id: str,
+    elapsed_seconds: int | float | None = None,
+) -> SessionCompleteResponse:
     session = db.get_session(session_id, user_id=user_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    if session.get("status") == "abandoned" and not session.get("completed_at"):
+        raise HTTPException(status_code=409, detail="Session already abandoned")
 
     answers = {a["card_id"]: a for a in db.list_answers(session_id)}
     started = datetime.fromisoformat(session["started_at"])
     if started.tzinfo is None:
         started = started.replace(tzinfo=UTC)
-    elapsed = session.get("elapsed_seconds")
-    if elapsed is None:
-        elapsed = max(0.0, (datetime.now(UTC) - started).total_seconds())
+    stored_elapsed = session.get("elapsed_seconds")
+    if session.get("completed_at"):
+        elapsed = stored_elapsed if stored_elapsed is not None else 0
+    else:
+        if elapsed_seconds is not None:
+            elapsed = max(0.0, float(elapsed_seconds))
+        elif stored_elapsed not in (None, 0, 0.0):
+            elapsed = float(stored_elapsed)
+        else:
+            elapsed = max(0.0, (datetime.now(UTC) - started).total_seconds())
         db.complete_session(session_id, elapsed)
 
     missed_items: list[MissedItem] = []

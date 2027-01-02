@@ -66,7 +66,8 @@ final class UITestAPIStub: @unchecked Sendable {
         completedToday = 0
         currentStreak = 0
         acceptedEvents = []
-        if scenario == .quizRemote || scenario == .weaknesses {
+        if scenario == .quizRemote || scenario == .weaknesses || scenario == .history || scenario == .resume
+            || scenario == .offlineRound {
             decks = [Self.remoteDeck]
         }
         if scenario == .weaknesses {
@@ -85,6 +86,12 @@ final class UITestAPIStub: @unchecked Sendable {
 
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
+
+        if scenario == .offlineRound {
+            if path.contains("/answers") || path.hasSuffix("/complete") || path.contains("/guess") {
+                return .offline
+            }
+        }
 
         if scenario == .backendError {
             if path == "/health" {
@@ -120,6 +127,26 @@ final class UITestAPIStub: @unchecked Sendable {
             return json(200, revisionPayload())
         case ("GET", "/v1/stats"):
             return json(200, statsPayload())
+        case ("GET", "/v1/preferences"):
+            return json(200, Self.preferencesPayload)
+        case ("PUT", "/v1/preferences"):
+            return json(200, requestBody(request).isEmpty ? Self.preferencesPayload : requestBody(request))
+        case ("GET", "/v1/sessions"):
+            return json(200, historyListPayload())
+        case ("GET", "/v1/sessions/active"):
+            return json(200, activeSessionPayload())
+        case ("GET", _) where path.hasPrefix("/v1/sessions/") && !path.contains("/answers") && !path.hasSuffix("/complete") && !path.hasSuffix("/abandon"):
+            return json(200, sessionDetailPayload())
+        case ("POST", "/v1/sessions/starter/sync"):
+            return json(200, [
+                "session_id": "uitest-starter-synced",
+                "client_session_id": requestBody(request)["client_session_id"] as? String ?? "uitest-client",
+                "created": true,
+                "deck_id": "uitest-starter-deck",
+                "status": "completed",
+            ])
+        case ("POST", _) where path.hasSuffix("/abandon"):
+            return json(200, ["session_id": "uitest-session", "status": "abandoned"])
         case ("POST", "/v1/events"):
             acceptedEvents.append(requestBody(request))
             return json(202, ["accepted": 1, "duplicates": 0])
@@ -299,6 +326,56 @@ final class UITestAPIStub: @unchecked Sendable {
         ]
     }
 
+    private func historyListPayload() -> [String: Any] {
+        let sessions: [[String: Any]]
+        if scenario == .history {
+            sessions = [Self.completedHistoryItem]
+        } else {
+            sessions = []
+        }
+        return [
+            "sessions": sessions,
+            "total": sessions.count,
+            "limit": 20,
+            "offset": 0,
+        ]
+    }
+
+    private func sessionDetailPayload() -> [String: Any] {
+        var payload = Self.completedHistoryItem
+        payload["items"] = Self.historyItems
+        return payload
+    }
+
+    private func activeSessionPayload() -> [String: Any] {
+        guard scenario == .resume else {
+            return ["session": NSNull()]
+        }
+        return [
+            "session": [
+                "session_id": "uitest-session",
+                "deck_id": "uitest-deck",
+                "deck_title": "Photosynthesis Basics",
+                "mode": "deck",
+                "status": "in_progress",
+                "started_at": "2026-12-30T12:00:00Z",
+                "cards": Self.remoteSession["cards"] as Any,
+                "answers": [[
+                    "card_id": "uitest-mcq",
+                    "is_correct": true,
+                    "explanation": "Chlorophyll absorbs sunlight.",
+                    "correct_answer": "Sunlight",
+                    "guessed": false,
+                    "submitted_answer": "Sunlight",
+                    "answered_at": "2026-12-30T12:00:08Z",
+                ]],
+                "answered_count": 1,
+                "total_cards": 3,
+                "elapsed_seconds": 8,
+            ],
+        ]
+    }
+
     private func statsPayload() -> [String: Any] {
         let dueCount = decks.reduce(0) { partial, deck in
             partial + ((deck["due_count"] as? Int) ?? 0)
@@ -381,6 +458,64 @@ final class UITestAPIStub: @unchecked Sendable {
                 "options": ["Sunlight", "Soil", "Wind", "Pollen"],
                 "topic": "Light Capture",
             ],
+        ],
+    ]
+
+    private static let preferencesPayload: [String: Any] = [
+        "daily_goal_rounds": 1,
+        "reminder_enabled": false,
+        "reminder_hour": 8,
+        "reminder_minute": 30,
+        "timezone": "UTC",
+        "updated_at": NSNull(),
+    ]
+
+    private static let completedHistoryItem: [String: Any] = [
+        "session_id": "uitest-history-session",
+        "deck_id": "uitest-deck",
+        "deck_title": "Photosynthesis Basics",
+        "mode": "deck",
+        "status": "completed",
+        "started_at": "2026-12-30T12:00:00Z",
+        "completed_at": "2026-12-30T12:00:41Z",
+        "correct_count": 2,
+        "answered_count": 3,
+        "total_cards": 3,
+        "accuracy_pct": 67,
+        "elapsed_seconds": 41,
+        "topic_breakdown": [[
+            "topic": "Light Capture",
+            "correct": 0,
+            "total": 1,
+        ]],
+    ]
+
+    private static let historyItems: [[String: Any]] = [
+        [
+            "card_id": "uitest-mcq",
+            "card_type": "mcq",
+            "topic": "Light Capture",
+            "prompt": "What does chlorophyll absorb?",
+            "options": ["Sunlight", "Soil", "Wind", "Pollen"],
+            "submitted_answer": "Soil",
+            "correct_answer": "Sunlight",
+            "explanation": "Chlorophyll absorbs sunlight.",
+            "is_correct": false,
+            "guessed": false,
+            "answered_at": "2026-12-30T12:00:08Z",
+        ],
+        [
+            "card_id": "uitest-blank",
+            "card_type": "fill_blank",
+            "topic": "Calvin Cycle",
+            "prompt": "The Calvin cycle fixes ____ into glucose.",
+            "options": ["carbon", "oxygen", "nitrogen", "helium"],
+            "submitted_answer": "carbon",
+            "correct_answer": "carbon",
+            "explanation": "Carbon dioxide is fixed into glucose.",
+            "is_correct": true,
+            "guessed": true,
+            "answered_at": "2026-12-30T12:00:20Z",
         ],
     ]
 

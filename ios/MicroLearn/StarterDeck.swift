@@ -15,7 +15,8 @@ enum StarterDeck {
             cardCount: cards.count,
             dueCount: cards.count,
             createdAt: "2026-01-01T00:00:00Z",
-            errorMessage: nil
+            errorMessage: nil,
+            isStarter: true
         )
     }
 
@@ -25,6 +26,66 @@ enum StarterDeck {
 
     static func isLocalSession(_ sessionId: String) -> Bool {
         sessionId.hasPrefix(sessionPrefix)
+    }
+
+    static func clientSessionId(from sessionId: String) -> String {
+        if sessionId.hasPrefix(sessionPrefix) {
+            return String(sessionId.dropFirst(sessionPrefix.count))
+        }
+        return sessionId
+    }
+
+    static func syncCards(from session: SessionPayload) -> [StarterSyncCard] {
+        session.cards.compactMap { exercise in
+            guard let card = cards.first(where: { $0.id == exercise.id }) else { return nil }
+            switch card.kind {
+            case .mcq(let prompt, let options, let correctIndex, let explanation):
+                return StarterSyncCard(
+                    id: card.id,
+                    type: "mcq",
+                    topic: card.topic,
+                    prompt: prompt,
+                    options: options,
+                    explanation: explanation,
+                    correctIndex: correctIndex
+                )
+            case .fillBlank(let prompt, let chips, let correctAnswer, let explanation):
+                return StarterSyncCard(
+                    id: card.id,
+                    type: "fill_blank",
+                    topic: card.topic,
+                    prompt: prompt,
+                    chips: chips,
+                    explanation: explanation,
+                    correctAnswer: correctAnswer
+                )
+            case .concept(let title, let explanation, let ruleOfThumb):
+                return StarterSyncCard(
+                    id: card.id,
+                    type: "concept_card",
+                    topic: card.topic,
+                    title: title,
+                    explanation: explanation,
+                    ruleOfThumb: ruleOfThumb,
+                    correctAnswer: "got_it"
+                )
+            }
+        }
+    }
+
+    static func syncAnswers(from records: [String: LocalAnswerRecord]) -> [StarterSyncAnswer] {
+        records.map { cardId, record in
+            StarterSyncAnswer(
+                cardId: cardId,
+                selectedOptionIndex: record.request?.selectedOptionIndex,
+                filledText: record.request?.filledText,
+                selfRating: record.request?.selfRating,
+                guessed: record.guessed,
+                isCorrect: record.isCorrect,
+                submittedAnswer: record.yourAnswer,
+                answeredAt: record.answeredAt
+            )
+        }
     }
 
     static func makeSession(cardIds: [String]? = nil, shuffled: Bool = false) -> SessionPayload {
@@ -192,11 +253,51 @@ enum StarterDeck {
     ]
 }
 
-struct LocalAnswerRecord: Hashable {
+struct LocalAnswerRecord: Hashable, Codable {
     let isCorrect: Bool
     let yourAnswer: String
     let correctAnswer: String
     let explanation: String
+    var request: AnswerRequest? = nil
+    var guessed: Bool = false
+    var answeredAt: String? = nil
+    var pendingSync: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case isCorrect, yourAnswer, correctAnswer, explanation, request, guessed, answeredAt, pendingSync
+    }
+
+    init(
+        isCorrect: Bool,
+        yourAnswer: String,
+        correctAnswer: String,
+        explanation: String,
+        request: AnswerRequest? = nil,
+        guessed: Bool = false,
+        answeredAt: String? = nil,
+        pendingSync: Bool = false
+    ) {
+        self.isCorrect = isCorrect
+        self.yourAnswer = yourAnswer
+        self.correctAnswer = correctAnswer
+        self.explanation = explanation
+        self.request = request
+        self.guessed = guessed
+        self.answeredAt = answeredAt
+        self.pendingSync = pendingSync
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isCorrect = try container.decode(Bool.self, forKey: .isCorrect)
+        yourAnswer = try container.decode(String.self, forKey: .yourAnswer)
+        correctAnswer = try container.decode(String.self, forKey: .correctAnswer)
+        explanation = try container.decode(String.self, forKey: .explanation)
+        request = try container.decodeIfPresent(AnswerRequest.self, forKey: .request)
+        guessed = try container.decodeIfPresent(Bool.self, forKey: .guessed) ?? false
+        answeredAt = try container.decodeIfPresent(String.self, forKey: .answeredAt)
+        pendingSync = try container.decodeIfPresent(Bool.self, forKey: .pendingSync) ?? (explanation == "Saved — will sync")
+    }
 }
 
 struct StarterCard: Hashable, Identifiable {

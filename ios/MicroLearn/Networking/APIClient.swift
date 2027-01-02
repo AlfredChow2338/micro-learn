@@ -21,6 +21,11 @@ enum APIClientError: LocalizedError {
             return error.localizedDescription
         }
     }
+
+    var isOffline: Bool {
+        if case .transport = self { return true }
+        return false
+    }
 }
 
 enum APIConfig {
@@ -218,6 +223,48 @@ final class APIClient: @unchecked Sendable {
         try await post("/v1/sessions/\(sessionId)/answers", body: answer)
     }
 
+    func listSessions(
+        limit: Int = 20,
+        offset: Int = 0,
+        status: SessionStatus? = nil
+    ) async throws -> SessionHistoryResponse {
+        var items = [
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "offset", value: String(offset)),
+        ]
+        if let status {
+            items.append(URLQueryItem(name: "status", value: status.rawValue))
+        }
+        var components = URLComponents()
+        components.queryItems = items
+        let query = components.percentEncodedQuery ?? ""
+        return try await get("/v1/sessions?\(query)")
+    }
+
+    func fetchSession(sessionId: String) async throws -> SessionDetailResponse {
+        try await get("/v1/sessions/\(sessionId)")
+    }
+
+    func fetchActiveSession() async throws -> ActiveSessionResponse {
+        try await get("/v1/sessions/active")
+    }
+
+    func abandonSession(sessionId: String) async throws -> AbandonSessionResponse {
+        try await post("/v1/sessions/\(sessionId)/abandon", body: Optional<String>.none)
+    }
+
+    func fetchPreferences() async throws -> UserPreferences {
+        try await get("/v1/preferences")
+    }
+
+    func updatePreferences(_ preferences: UserPreferences) async throws -> UserPreferences {
+        try await put("/v1/preferences", body: preferences)
+    }
+
+    func syncStarterSession(_ body: StarterSessionSyncRequest) async throws -> StarterSessionSyncResponse {
+        try await post("/v1/sessions/starter/sync", body: body)
+    }
+
     func markAnswerGuessed(sessionId: String, cardId: String) async throws -> AnswerResponse {
         try await patch(
             "/v1/sessions/\(sessionId)/answers/\(cardId)/guess",
@@ -229,8 +276,11 @@ final class APIClient: @unchecked Sendable {
         try await get("/v1/revision/concepts")
     }
 
-    func completeSession(sessionId: String) async throws -> SessionCompleteResponse {
-        try await post("/v1/sessions/\(sessionId)/complete", body: Optional<String>.none)
+    func completeSession(sessionId: String, elapsedSeconds: Int? = nil) async throws -> SessionCompleteResponse {
+        try await post(
+            "/v1/sessions/\(sessionId)/complete",
+            body: CompleteSessionRequest(elapsedSeconds: elapsedSeconds)
+        )
     }
 
     func fetchWeaknesses(deckId: String? = nil) async throws -> WeaknessesResponse {
@@ -307,6 +357,17 @@ final class APIClient: @unchecked Sendable {
                 bearerToken: bearerToken
             )
         )
+    }
+
+    private func put<T: Decodable, Body: Encodable>(
+        _ path: String,
+        body: Body,
+        timeout: TimeInterval = 60
+    ) async throws -> T {
+        var request = try makeRequest(path: path, method: "PUT", authenticated: true, timeout: timeout)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try encoder.encode(body)
+        return try await send(request, clearsSessionOnUnauthorized: true)
     }
 
     private func patch<T: Decodable, Body: Encodable>(

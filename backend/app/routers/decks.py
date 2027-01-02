@@ -20,6 +20,7 @@ def public_deck(deck: dict[str, Any]) -> DeckOut:
         due_count=deck["due_count"],
         created_at=deck["created_at"],
         error_message=deck.get("error_message"),
+        is_starter=bool(deck.get("is_starter")),
     )
 
 

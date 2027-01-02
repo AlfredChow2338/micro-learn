@@ -200,6 +200,77 @@ final class MicroLearnE2ETests: XCTestCase {
         UITestApp.waitForHome(app)
     }
 
+    func testRecentTestsHistoryAndSessionReview() {
+        let app = UITestApp.launch(scenario: "history")
+        UITestApp.waitForHome(app)
+        XCTAssertTrue(app.otherElements["home.recentTestsSection"].waitForExistence(timeout: 6)
+            || app.staticTexts["Recent tests"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["home.viewAllHistoryButton"].waitForExistence(timeout: 4))
+        app.buttons["home.viewAllHistoryButton"].tap()
+        XCTAssertTrue(app.otherElements["history.list"].waitForExistence(timeout: 6)
+            || app.navigationBars["Test history"].waitForExistence(timeout: 2))
+        let row = app.descendants(matching: .any)["history.row.uitest-history-session"]
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["What does chlorophyll absorb?"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["Your answer: Soil"].waitForExistence(timeout: 4)
+            || app.staticTexts["Correct answer: Sunlight"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["review.retryMissedButton"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["review.drillAgainButton"].exists)
+    }
+
+    func testMidRoundResumeBannerRestoresUnfinishedRound() {
+        let app = UITestApp.launch(scenario: "resume")
+        UITestApp.waitForHome(app)
+        XCTAssertTrue(app.otherElements["home.resumeBanner"].waitForExistence(timeout: 6)
+            || app.buttons["home.resumeButton"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["home.resumeButton"].exists)
+        XCTAssertTrue(app.buttons["home.resumeDismissButton"].exists)
+        app.buttons["home.resumeButton"].tap()
+        XCTAssertTrue(app.buttons["session.close"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["session.fill.chip.carbon"].waitForExistence(timeout: 6))
+        app.buttons["session.close"].tap()
+        UITestApp.waitForHome(app)
+        XCTAssertTrue(app.buttons["home.resumeButton"].waitForExistence(timeout: 4))
+        app.buttons["home.resumeDismissButton"].tap()
+        XCTAssertFalse(app.buttons["home.resumeButton"].waitForExistence(timeout: 2))
+    }
+
+    func testOfflineRoundContinuesAndFinishesWhenTransportFails() {
+        let app = UITestApp.launch(scenario: "offlineRound")
+        UITestApp.waitForHome(app)
+        XCTAssertTrue(app.buttons["home.deck.uitest-deck"].waitForExistence(timeout: 6))
+        app.buttons["home.deck.uitest-deck"].tap()
+
+        XCTAssertTrue(app.staticTexts["session.mcq.prompt"].waitForExistence(timeout: 6))
+        app.buttons["session.mcq.option.Sunlight"].tap()
+        XCTAssertTrue(app.buttons["session.check"].waitForExistence(timeout: 2))
+        app.buttons["session.check"].tap()
+        XCTAssertTrue(app.staticTexts["Saved — will sync"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["session.feedbackAction"].waitForExistence(timeout: 4))
+        app.buttons["session.feedbackAction"].tap()
+
+        XCTAssertTrue(app.buttons["session.fill.chip.carbon"].waitForExistence(timeout: 4))
+        UITestApp.answerCurrentCard(app)
+        XCTAssertTrue(app.buttons["session.concept.gotIt"].waitForExistence(timeout: 4))
+        UITestApp.answerCurrentCard(app)
+
+        XCTAssertTrue(app.staticTexts["summary.title"].waitForExistence(timeout: 6))
+        XCTAssertTrue(
+            app.staticTexts["Saved offline — will sync automatically"].waitForExistence(timeout: 4)
+                || app.staticTexts["summary.offlineSaved"].waitForExistence(timeout: 2)
+        )
+        XCTAssertTrue(
+            app.staticTexts["Pending sync"].waitForExistence(timeout: 4)
+                || app.otherElements["summary.pendingSync"].waitForExistence(timeout: 2)
+        )
+        XCTAssertFalse(app.staticTexts["0%"].exists)
+        XCTAssertTrue(app.buttons["summary.doneButton"].exists)
+        app.buttons["summary.doneButton"].tap()
+        UITestApp.dismissPostSessionPrompts(app)
+        UITestApp.waitForHome(app)
+    }
+
     func testBackendErrorShowsWakeupBannerAndKeepsHomeAvailable() {
         let app = UITestApp.launch(scenario: "backendError")
         UITestApp.waitForHome(app)

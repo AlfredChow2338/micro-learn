@@ -1,4 +1,4 @@
-from app.routers import auth, decks, events, health, materials, revision, sessions, stats, weaknesses
+from app.routers import auth, decks, events, health, materials, preferences, revision, sessions, stats, weaknesses
 
 __all__ = [
     "auth",
@@ -6,6 +6,7 @@ __all__ = [
     "events",
     "health",
     "materials",
+    "preferences",
     "revision",
     "sessions",
     "stats",

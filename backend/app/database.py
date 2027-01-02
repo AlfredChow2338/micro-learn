@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS decks (
     stored_path TEXT,
     extracted_text TEXT,
     created_at TEXT NOT NULL,
-    user_id TEXT
+    user_id TEXT,
+    is_starter INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS cards (
@@ -91,7 +92,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     completed_at TEXT,
     elapsed_seconds REAL,
     retry_of_session_id TEXT,
-    user_id TEXT
+    user_id TEXT,
+    status TEXT NOT NULL DEFAULT 'in_progress',
+    updated_at TEXT,
+    mode TEXT NOT NULL DEFAULT 'deck',
+    client_session_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS session_answers (
@@ -137,6 +142,17 @@ CREATE TABLE IF NOT EXISTS events (
     properties_json TEXT NOT NULL,
     client_ts TEXT,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id TEXT PRIMARY KEY,
+    daily_goal_rounds INTEGER NOT NULL DEFAULT 1,
+    reminder_enabled INTEGER NOT NULL DEFAULT 0,
+    reminder_hour INTEGER NOT NULL DEFAULT 8,
+    reminder_minute INTEGER NOT NULL DEFAULT 30,
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_cards_deck ON cards(deck_id);
@@ -292,6 +308,33 @@ def _add_column_if_missing(
     conn.execute(f"ALTER TABLE {table} ADD COLUMN {sqlite_ddl}")
 
 
+def _session_status(row: Mapping[str, Any]) -> str:
+    raw = str(row.get("status") or "").strip()
+    if raw in {"in_progress", "completed", "abandoned"}:
+        return raw
+    if row.get("completed_at"):
+        return "completed"
+    return "in_progress"
+
+
+def _table_exists_cursor(cur: CompatCursor, table: str) -> bool:
+    if cur._dialect == "sqlite":
+        row = cur.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        return row is not None
+    row = cur.execute(
+        """
+        SELECT 1 AS present
+        FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = ?
+        """,
+        (table,),
+    ).fetchone()
+    return row is not None
+
+
 def _table_exists(conn: CompatConnection, table: str) -> bool:
     if conn.dialect == "sqlite":
         row = conn.execute(
@@ -353,6 +396,7 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, created_at);
                 CREATE INDEX IF NOT EXISTS idx_sessions_user_completed ON sessions(user_id, completed_at);
                 CREATE INDEX IF NOT EXISTS idx_cards_next_review ON cards(next_review_at);
+                CREATE INDEX IF NOT EXISTS idx_sessions_user_status ON sessions(user_id, status, started_at);
                 """
             )
             conn.commit()
@@ -422,6 +466,9 @@ class Database:
             """
         )
         self._migrate_spaced_repetition(conn)
+        self._migrate_session_history(conn)
+        self._migrate_user_preferences(conn)
+        self._migrate_deck_starter_flag(conn)
 
     def _migrate_spaced_repetition(self, conn: CompatConnection) -> None:
         for column, sqlite_ddl, postgres_ddl in SR_CARD_COLUMNS:
@@ -442,6 +489,135 @@ class Database:
                 """
             )
             self._backfill_spaced_repetition(conn)
+
+    def _migrate_session_history(self, conn: CompatConnection) -> None:
+        if not _table_exists(conn, "sessions"):
+            return
+        status_missing = "status" not in _table_columns(conn, "sessions")
+        _add_column_if_missing(
+            conn,
+            "sessions",
+            "status",
+            "status TEXT NOT NULL DEFAULT 'in_progress'",
+            "status TEXT NOT NULL DEFAULT 'in_progress'",
+        )
+        _add_column_if_missing(
+            conn,
+            "sessions",
+            "updated_at",
+            "updated_at TEXT",
+            "updated_at TEXT",
+        )
+        _add_column_if_missing(
+            conn,
+            "sessions",
+            "mode",
+            "mode TEXT NOT NULL DEFAULT 'deck'",
+            "mode TEXT NOT NULL DEFAULT 'deck'",
+        )
+        _add_column_if_missing(
+            conn,
+            "sessions",
+            "client_session_id",
+            "client_session_id TEXT",
+            "client_session_id TEXT",
+        )
+        conn.execute(
+            """
+            UPDATE sessions
+            SET status = 'completed'
+            WHERE completed_at IS NOT NULL
+              AND (status IS NULL OR status = '' OR status = 'in_progress')
+            """
+        )
+        if status_missing:
+            # Pre-Wave-3A unfinished rounds were never resumable; keep them from
+            # resurfacing as in_progress after the status column is added.
+            conn.execute(
+                """
+                UPDATE sessions
+                SET status = 'abandoned'
+                WHERE (completed_at IS NULL OR TRIM(completed_at) = '')
+                  AND (status IS NULL OR status = '' OR status = 'in_progress')
+                """
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE sessions
+                SET status = 'in_progress'
+                WHERE (completed_at IS NULL OR TRIM(completed_at) = '')
+                  AND (status IS NULL OR status = '')
+                """
+            )
+        conn.execute(
+            """
+            UPDATE sessions
+            SET elapsed_seconds = 0
+            WHERE elapsed_seconds IS NULL
+            """
+        )
+        conn.execute(
+            """
+            UPDATE sessions
+            SET updated_at = COALESCE(completed_at, started_at)
+            WHERE updated_at IS NULL OR TRIM(updated_at) = ''
+            """
+        )
+        conn.execute(
+            """
+            UPDATE sessions
+            SET mode = 'deck'
+            WHERE mode IS NULL OR TRIM(mode) = ''
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_sessions_user_status ON sessions(user_id, status, started_at)
+            """
+        )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_client_session_id ON sessions(client_session_id)
+            """
+        )
+
+    def _migrate_deck_starter_flag(self, conn: CompatConnection) -> None:
+        if not _table_exists(conn, "decks"):
+            return
+        _add_column_if_missing(
+            conn,
+            "decks",
+            "is_starter",
+            "is_starter INTEGER NOT NULL DEFAULT 0",
+            "is_starter INTEGER NOT NULL DEFAULT 0",
+        )
+        conn.execute(
+            """
+            UPDATE decks
+            SET is_starter = 1
+            WHERE COALESCE(is_starter, 0) = 0
+              AND COALESCE(source_filename, '') = 'starter-deck.txt'
+              AND stored_path IS NULL
+              AND COALESCE(extracted_text, '') = 'Starter deck'
+            """
+        )
+
+    def _migrate_user_preferences(self, conn: CompatConnection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS user_preferences (
+                user_id TEXT PRIMARY KEY,
+                daily_goal_rounds INTEGER NOT NULL DEFAULT 1,
+                reminder_enabled INTEGER NOT NULL DEFAULT 0,
+                reminder_hour INTEGER NOT NULL DEFAULT 8,
+                reminder_minute INTEGER NOT NULL DEFAULT 30,
+                timezone TEXT NOT NULL DEFAULT 'UTC',
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            );
+            """
+        )
 
     def _backfill_spaced_repetition(self, conn: CompatConnection) -> None:
         if not _table_exists(conn, "cards"):
@@ -737,6 +913,16 @@ class Database:
             "UPDATE events SET user_id = ? WHERE user_id = ?",
             (target_user_id, guest_user_id),
         )
+        if _table_exists_cursor(cur, "user_preferences"):
+            cur.execute("SELECT user_id FROM user_preferences WHERE user_id = ?", (target_user_id,))
+            target_prefs = cur.fetchone()
+            if target_prefs is None:
+                cur.execute(
+                    "UPDATE user_preferences SET user_id = ? WHERE user_id = ?",
+                    (target_user_id, guest_user_id),
+                )
+            else:
+                cur.execute("DELETE FROM user_preferences WHERE user_id = ?", (guest_user_id,))
         cur.execute("DELETE FROM users WHERE id = ? AND provider = 'guest'", (guest_user_id,))
         return True, linked_decks_count
 
@@ -778,6 +964,7 @@ class Database:
                 cur.execute("DELETE FROM weaknesses WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM decks WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM events WHERE user_id = ?", (user_id,))
+            cur.execute("DELETE FROM user_preferences WHERE user_id = ?", (user_id,))
             cur.execute("DELETE FROM users WHERE id = ?", (user_id,))
         for stored in stored_paths:
             path = Path(stored)
@@ -792,6 +979,7 @@ class Database:
         source_type: str,
         stored_path: str | None,
         user_id: str,
+        is_starter: bool = False,
     ) -> dict[str, Any]:
         deck_id = new_id()
         created_at = iso()
@@ -800,10 +988,19 @@ class Database:
                 """
                 INSERT INTO decks (
                     id, title, source_filename, source_type, status,
-                    error_message, stored_path, extracted_text, created_at, user_id
-                ) VALUES (?, ?, ?, ?, 'processing', NULL, ?, NULL, ?, ?)
+                    error_message, stored_path, extracted_text, created_at, user_id, is_starter
+                ) VALUES (?, ?, ?, ?, 'processing', NULL, ?, NULL, ?, ?, ?)
                 """,
-                (deck_id, title, source_filename, source_type, stored_path, created_at, user_id),
+                (
+                    deck_id,
+                    title,
+                    source_filename,
+                    source_type,
+                    stored_path,
+                    created_at,
+                    user_id,
+                    1 if is_starter else 0,
+                ),
             )
         deck = self.get_deck(deck_id)
         assert deck is not None
@@ -826,7 +1023,12 @@ class Database:
 
     def list_decks(self, user_id: str, now: datetime | None = None) -> list[dict[str, Any]]:
         with self.cursor() as cur:
-            cur.execute(DECK_SELECT + " WHERE d.user_id = ? ORDER BY d.created_at DESC", (user_id,))
+            cur.execute(
+                DECK_SELECT
+                + " WHERE d.user_id = ? AND COALESCE(d.is_starter, 0) = 0"
+                + " ORDER BY d.created_at DESC",
+                (user_id,),
+            )
             rows = [dict(r) for r in cur.fetchall()]
         return [self._deck_out(row, now=now) for row in rows]
 
@@ -845,6 +1047,7 @@ class Database:
             "stored_path": row["stored_path"],
             "extracted_text": row["extracted_text"],
             "user_id": row.get("user_id"),
+            "is_starter": bool(int(row.get("is_starter") or 0)),
         }
 
     def mark_deck_ready(self, deck_id: str, extracted_text: str, title: str | None = None) -> None:
@@ -921,6 +1124,8 @@ class Database:
         if deck_id:
             query += " AND c.deck_id = ?"
             params.append(deck_id)
+        else:
+            query += " AND COALESCE(d.is_starter, 0) = 0"
         query += " ORDER BY c.due DESC, c.priority DESC, COALESCE(c.last_seen_at, '') ASC"
         with self.cursor() as cur:
             cur.execute(query, tuple(params))
@@ -943,27 +1148,44 @@ class Database:
         card_ids: list[str],
         retry_of_session_id: str | None = None,
         user_id: str,
+        mode: str = "deck",
+        client_session_id: str | None = None,
+        started_at: str | None = None,
+        completed_at: str | None = None,
+        elapsed_seconds: float | int | None = None,
+        status: str | None = None,
+        session_id: str | None = None,
     ) -> dict[str, Any]:
-        session_id = new_id()
-        started_at = iso()
+        resolved_id = session_id or new_id()
+        started = started_at or iso()
+        resolved_status = status or ("completed" if completed_at else "in_progress")
+        updated_at = completed_at or started
         with self.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO sessions (
-                    id, deck_id, deck_title, card_ids_json, started_at, retry_of_session_id, user_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    id, deck_id, deck_title, card_ids_json, started_at, completed_at,
+                    elapsed_seconds, retry_of_session_id, user_id, status, updated_at,
+                    mode, client_session_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    session_id,
+                    resolved_id,
                     deck_id,
                     deck_title,
                     json.dumps(card_ids),
-                    started_at,
+                    started,
+                    completed_at,
+                    0 if elapsed_seconds is None else elapsed_seconds,
                     retry_of_session_id,
                     user_id,
+                    resolved_status,
+                    updated_at,
+                    mode,
+                    client_session_id,
                 ),
             )
-        session = self.get_session(session_id)
+        session = self.get_session(resolved_id)
         assert session is not None
         return session
 
@@ -980,6 +1202,10 @@ class Database:
             return None
         data = dict(row)
         data["card_ids"] = json.loads(data["card_ids_json"])
+        data["status"] = _session_status(data)
+        data["mode"] = str(data.get("mode") or "deck")
+        if data.get("elapsed_seconds") is None:
+            data["elapsed_seconds"] = 0
         return data
 
     def record_answer(
@@ -1387,15 +1613,24 @@ class Database:
             )
             return [dict(r) for r in cur.fetchall()]
 
-    def complete_session(self, session_id: str, elapsed_seconds: float) -> None:
+    def complete_session(
+        self,
+        session_id: str,
+        elapsed_seconds: float,
+        completed_at: str | None = None,
+    ) -> None:
+        finished = completed_at or iso()
         with self.cursor() as cur:
             cur.execute(
                 """
                 UPDATE sessions
-                SET completed_at = ?, elapsed_seconds = ?
+                SET completed_at = ?,
+                    elapsed_seconds = ?,
+                    status = 'completed',
+                    updated_at = ?
                 WHERE id = ?
                 """,
-                (iso(), elapsed_seconds, session_id),
+                (finished, elapsed_seconds, finished, session_id),
             )
 
     def missed_cards_for_session(self, session_id: str) -> list[dict[str, Any]]:
@@ -1548,6 +1783,7 @@ class Database:
             FROM cards c
             JOIN decks d ON d.id = c.deck_id
             WHERE d.status = 'ready' AND d.user_id = ?
+              AND COALESCE(d.is_starter, 0) = 0
             ORDER BY d.created_at DESC, c.topic ASC, c.id ASC
         """
         with self.cursor() as cur:
@@ -1614,3 +1850,217 @@ class Database:
                 (user_id,),
             )
             return [dict(row) for row in cur.fetchall()]
+
+    def get_session_by_client_id(self, user_id: str, client_session_id: str) -> dict[str, Any] | None:
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                SELECT * FROM sessions
+                WHERE user_id = ? AND client_session_id = ?
+                """,
+                (user_id, client_session_id),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        data["card_ids"] = json.loads(data["card_ids_json"])
+        data["status"] = _session_status(data)
+        data["mode"] = str(data.get("mode") or "deck")
+        if data.get("elapsed_seconds") is None:
+            data["elapsed_seconds"] = 0
+        return data
+
+    def list_sessions(
+        self,
+        user_id: str,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        status: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        where = "WHERE user_id = ?"
+        params: list[Any] = [user_id]
+        if status:
+            where += " AND status = ?"
+            params.append(status)
+        with self.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) AS total FROM sessions {where}", tuple(params))
+            count_row = cur.fetchone()
+            total = int(_row_mapping(count_row)["total"]) if count_row is not None else 0
+            cur.execute(
+                f"""
+                SELECT * FROM sessions
+                {where}
+                ORDER BY COALESCE(completed_at, started_at) DESC, started_at DESC, id DESC
+                LIMIT ? OFFSET ?
+                """,
+                tuple([*params, limit, offset]),
+            )
+            rows = [dict(row) for row in cur.fetchall()]
+        sessions: list[dict[str, Any]] = []
+        for row in rows:
+            row["card_ids"] = json.loads(row["card_ids_json"])
+            row["status"] = _session_status(row)
+            row["mode"] = str(row.get("mode") or "deck")
+            if row.get("elapsed_seconds") is None:
+                row["elapsed_seconds"] = 0
+            sessions.append(row)
+        return sessions, total
+
+    def get_active_session(self, user_id: str, now: datetime | None = None) -> dict[str, Any] | None:
+        instant = now or utcnow()
+        cutoff = instant - timedelta(hours=24)
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                SELECT * FROM sessions
+                WHERE user_id = ? AND status = 'in_progress' AND completed_at IS NULL
+                ORDER BY COALESCE(updated_at, started_at) DESC, started_at DESC, id DESC
+                LIMIT 1
+                """,
+                (user_id,),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return None
+        data = dict(row)
+        raw_stamp = data.get("updated_at") or data.get("started_at")
+        stamp = parse_utc(str(raw_stamp) if raw_stamp else None)
+        if stamp is None or stamp < cutoff:
+            return None
+        data["card_ids"] = json.loads(data["card_ids_json"])
+        data["status"] = _session_status(data)
+        data["mode"] = str(data.get("mode") or "deck")
+        if data.get("elapsed_seconds") is None:
+            data["elapsed_seconds"] = 0
+        return data
+
+    def touch_session(
+        self,
+        session_id: str,
+        *,
+        elapsed_seconds: float | int | None = None,
+        now: datetime | None = None,
+    ) -> None:
+        updated = iso(now)
+        with self.cursor() as cur:
+            if elapsed_seconds is None:
+                cur.execute(
+                    "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                    (updated, session_id),
+                )
+                return
+            cur.execute(
+                """
+                UPDATE sessions
+                SET elapsed_seconds = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (elapsed_seconds, updated, session_id),
+            )
+
+    def abandon_session(self, session_id: str, now: datetime | None = None) -> None:
+        updated = iso(now)
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE sessions
+                SET status = 'abandoned', updated_at = ?
+                WHERE id = ? AND completed_at IS NULL
+                """,
+                (updated, session_id),
+            )
+
+    def get_preferences(self, user_id: str) -> dict[str, Any] | None:
+        with self.cursor() as cur:
+            cur.execute("SELECT * FROM user_preferences WHERE user_id = ?", (user_id,))
+            row = cur.fetchone()
+        return dict(row) if row is not None else None
+
+    def upsert_preferences(
+        self,
+        user_id: str,
+        *,
+        daily_goal_rounds: int,
+        reminder_enabled: bool,
+        reminder_hour: int,
+        reminder_minute: int,
+        timezone: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        updated = iso(now)
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO user_preferences (
+                    user_id, daily_goal_rounds, reminder_enabled, reminder_hour,
+                    reminder_minute, timezone, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    daily_goal_rounds = excluded.daily_goal_rounds,
+                    reminder_enabled = excluded.reminder_enabled,
+                    reminder_hour = excluded.reminder_hour,
+                    reminder_minute = excluded.reminder_minute,
+                    timezone = excluded.timezone,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    user_id,
+                    daily_goal_rounds,
+                    1 if reminder_enabled else 0,
+                    reminder_hour,
+                    reminder_minute,
+                    timezone,
+                    updated,
+                ),
+            )
+        stored = self.get_preferences(user_id)
+        assert stored is not None
+        return stored
+
+    def get_starter_deck(self, user_id: str) -> dict[str, Any] | None:
+        with self.cursor() as cur:
+            cur.execute(
+                DECK_SELECT
+                + " WHERE d.user_id = ? AND COALESCE(d.is_starter, 0) = 1"
+                + " ORDER BY d.created_at ASC LIMIT 1",
+                (user_id,),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return None
+        return self._deck_out(dict(row))
+
+    def insert_answer_row(
+        self,
+        *,
+        session_id: str,
+        card_id: str,
+        is_correct: bool,
+        answer: dict[str, Any],
+        explanation: str,
+        correct_answer: str,
+        guessed: bool = False,
+        answered_at: str | None = None,
+    ) -> None:
+        with self.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO session_answers (
+                    id, session_id, card_id, is_correct, answer_json,
+                    explanation, correct_answer, answered_at, guessed
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_id(),
+                    session_id,
+                    card_id,
+                    1 if is_correct else 0,
+                    json.dumps(answer),
+                    explanation,
+                    correct_answer,
+                    answered_at or iso(),
+                    1 if guessed else 0,
+                ),
+            )

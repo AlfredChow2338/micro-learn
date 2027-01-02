@@ -35,9 +35,23 @@ final class AppModel {
     var reminderManager = ReminderManager()
     var streakBeforeSession = 0
     var dailyGoalMetBeforeSession = false
+    var recentSessions: [SessionHistoryItem] = []
+    var historySessions: [SessionHistoryItem] = []
+    var historyTotal = 0
+    var historyOffset = 0
+    var isLoadingHistory = false
+    var showHistory = false
+    var selectedHistorySession: SessionHistoryItem?
+    var resumeSnapshot: ActiveRoundSnapshot?
+    var sessionResumeIndex = 0
+    var sessionElapsedSeconds = 0
+    var preferences = UserPreferences()
+    var dailyGoalDraft = 1
+    var pendingReviewLaunch: PendingReviewLaunch?
 
     let api: APIClient
     let analytics: AnalyticsTracker
+    let offlineQueue = OfflineAnswerQueue.shared
 
     private static let firstSessionPromptKey = "activation.shownFirstSessionSavePrompt"
     private static let uploadPromptKey = "activation.shownUploadSavePrompt"
@@ -47,6 +61,13 @@ final class AppModel {
         self.api = api
         self.analytics = AnalyticsTracker(api: api)
         showGuestSyncBanner = UserDefaults.standard.bool(forKey: Self.guestBannerKey)
+        resumeSnapshot = LocalRoundStore.load()
+        offlineQueue.api = api
+        offlineQueue.start()
+        offlineQueue.onFlush = { [weak self] in
+            await self?.refreshHistory()
+            await self?.refreshStats()
+        }
     }
 
     var displayedDecks: [Deck] {
@@ -66,7 +87,7 @@ final class AppModel {
     }
 
     var displayedDailyGoal: Int {
-        max(stats?.dailyGoal ?? 1, 1)
+        max(stats?.dailyGoal ?? preferences.dailyGoalRounds, 1)
     }
 
     var displayedDailyGoalMet: Bool {
@@ -117,6 +138,10 @@ final class AppModel {
         await refreshWeaknesses()
         await refreshRevision()
         await refreshStats()
+        await refreshHistory()
+        await refreshActiveSession()
+        await syncPreferences()
+        await offlineQueue.flush(using: api)
         isLoadingDecks = false
     }
 
@@ -173,6 +198,7 @@ final class AppModel {
     func startDailyMix() async {
         isStartingSession = true
         defer { isStartingSession = false }
+        await prepareForNewRound()
         snapshotHabitState()
         if !hasRemoteReadyDeck {
             startLocalStarterSession(shuffled: true)
@@ -184,7 +210,10 @@ final class AppModel {
             lastSessionWasStarter = false
             sessionSummary = nil
             localSessionAnswers = [:]
-            localSessionStartedAt = nil
+            localSessionStartedAt = DateProvider.now
+            sessionResumeIndex = 0
+            sessionElapsedSeconds = 0
+            persistActiveRound()
             homeError = nil
             analytics.track(.sessionStarted, sessionId: activeSession?.sessionId, properties: ["mode": "daily_mix"])
         } catch {
@@ -196,6 +225,7 @@ final class AppModel {
     func startConceptDrill(deckId: String, topic: String) async {
         isStartingSession = true
         defer { isStartingSession = false }
+        await prepareForNewRound()
         snapshotHabitState()
         do {
             activeSession = try await api.createSession(deckId: deckId, cardCount: 6, topic: topic)
@@ -203,7 +233,10 @@ final class AppModel {
             lastSessionWasStarter = false
             sessionSummary = nil
             localSessionAnswers = [:]
-            localSessionStartedAt = nil
+            localSessionStartedAt = DateProvider.now
+            sessionResumeIndex = 0
+            sessionElapsedSeconds = 0
+            persistActiveRound()
             homeError = nil
             revisionError = nil
             analytics.track(
@@ -220,6 +253,7 @@ final class AppModel {
     func startRevisionDeckDrill(deckId: String) async {
         isStartingSession = true
         defer { isStartingSession = false }
+        await prepareForNewRound()
         snapshotHabitState()
         do {
             activeSession = try await api.createSession(deckId: deckId)
@@ -227,7 +261,10 @@ final class AppModel {
             lastSessionWasStarter = false
             sessionSummary = nil
             localSessionAnswers = [:]
-            localSessionStartedAt = nil
+            localSessionStartedAt = DateProvider.now
+            sessionResumeIndex = 0
+            sessionElapsedSeconds = 0
+            persistActiveRound()
             revisionError = nil
             analytics.track(.sessionStarted, sessionId: activeSession?.sessionId, properties: ["mode": "deck_drill"])
         } catch {
@@ -239,6 +276,7 @@ final class AppModel {
     func startSession(deckId: String? = nil, retryMissedFromSessionId: String? = nil) async {
         isStartingSession = true
         defer { isStartingSession = false }
+        await prepareForNewRound()
         snapshotHabitState()
         if StarterDeck.isStarterDeck(deckId) || (deckId == nil && decks.filter({ $0.status == .ready }).isEmpty) {
             startLocalStarterSession()
@@ -258,7 +296,10 @@ final class AppModel {
             lastSessionWasStarter = false
             sessionSummary = nil
             localSessionAnswers = [:]
-            localSessionStartedAt = nil
+            localSessionStartedAt = DateProvider.now
+            sessionResumeIndex = 0
+            sessionElapsedSeconds = 0
+            persistActiveRound()
             homeError = nil
             analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
         } catch {
@@ -275,6 +316,9 @@ final class AppModel {
         sessionSummary = nil
         localSessionAnswers = [:]
         localSessionStartedAt = DateProvider.now
+        sessionResumeIndex = 0
+        sessionElapsedSeconds = 0
+        persistActiveRound()
         homeError = nil
         analytics.track(.sessionStarted, sessionId: activeSession?.sessionId, properties: ["deck": "starter"])
     }
@@ -283,6 +327,7 @@ final class AppModel {
     func startNextRound() async {
         isStartingSession = true
         defer { isStartingSession = false }
+        await prepareForNewRound()
         snapshotHabitState()
         if lastSessionWasStarter || StarterDeck.isStarterDeck(lastSessionDeckId)
             || decks.filter({ $0.status == .ready }).isEmpty {
@@ -294,7 +339,10 @@ final class AppModel {
                 activeSession = try await api.createSession(deckId: deckId)
                 sessionSummary = nil
                 localSessionAnswers = [:]
-                localSessionStartedAt = nil
+                localSessionStartedAt = DateProvider.now
+                sessionResumeIndex = 0
+                sessionElapsedSeconds = 0
+                persistActiveRound()
                 homeError = nil
                 analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
                 return
@@ -307,6 +355,11 @@ final class AppModel {
             lastSessionDeckId = nil
             lastSessionWasStarter = false
             sessionSummary = nil
+            localSessionAnswers = [:]
+            localSessionStartedAt = DateProvider.now
+            sessionResumeIndex = 0
+            sessionElapsedSeconds = 0
+            persistActiveRound()
             homeError = nil
             analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
             return
@@ -316,6 +369,11 @@ final class AppModel {
         do {
             activeSession = try await api.startWeaknessSession()
             sessionSummary = nil
+            localSessionAnswers = [:]
+            localSessionStartedAt = DateProvider.now
+            sessionResumeIndex = 0
+            sessionElapsedSeconds = 0
+            persistActiveRound()
             homeError = nil
             analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
             return
@@ -326,6 +384,11 @@ final class AppModel {
             do {
                 activeSession = try await api.createSession(deckId: deckId)
                 sessionSummary = nil
+                localSessionAnswers = [:]
+                localSessionStartedAt = DateProvider.now
+                sessionResumeIndex = 0
+                sessionElapsedSeconds = 0
+                persistActiveRound()
                 homeError = nil
                 analytics.track(.sessionStarted, sessionId: activeSession?.sessionId)
                 return
@@ -342,31 +405,43 @@ final class AppModel {
             isCorrect: result.isCorrect,
             yourAnswer: card.yourAnswer(for: request),
             correctAnswer: result.correctAnswer,
-            explanation: result.explanation
+            explanation: result.explanation,
+            request: request,
+            guessed: request.guessed,
+            answeredAt: ISO8601DateFormatter().string(from: DateProvider.now)
         )
+        persistActiveRound()
     }
 
     @MainActor
     func completeLocalSession() {
         guard let session = activeSession, StarterDeck.isLocalSession(session.sessionId) else { return }
         let started = localSessionStartedAt ?? Date()
+        let answers = localSessionAnswers
         let summary = StarterDeck.complete(
             session: session,
-            answers: localSessionAnswers,
+            answers: answers,
             startedAt: started
         )
         finishSession(summary)
+        Task { await syncCompletedStarterSession(session: session, answers: answers, summary: summary, startedAt: started) }
     }
 
     @MainActor
     func startWeaknessSession(deckId: String? = nil, topic: String? = nil) async {
         isStartingSession = true
         defer { isStartingSession = false }
+        await prepareForNewRound()
         snapshotHabitState()
         do {
             activeSession = try await api.startWeaknessSession(deckId: deckId, topic: topic)
             lastSessionWasStarter = false
             sessionSummary = nil
+            localSessionAnswers = [:]
+            localSessionStartedAt = DateProvider.now
+            sessionResumeIndex = 0
+            sessionElapsedSeconds = 0
+            persistActiveRound()
             homeError = nil
             analytics.track(.sessionStarted, sessionId: activeSession?.sessionId, properties: ["mode": "weaknesses"])
         } catch {
@@ -381,22 +456,30 @@ final class AppModel {
         LocalHabitStore.recordCompletion(at: DateProvider.now)
         reminderManager.noteCompletedSession(isStarter: StarterDeck.isLocalSession(summary.sessionId))
         analytics.track(.sessionCompleted, sessionId: summary.sessionId)
+        LocalRoundStore.clear()
+        resumeSnapshot = nil
         Task {
             await refreshStats()
             await refreshRevision()
             await refreshWeaknesses()
+            await refreshHistory()
         }
     }
 
     @MainActor
     func closeSession() {
-        if let sessionId = activeSession?.sessionId {
-            analytics.track(.sessionAbandoned, sessionId: sessionId)
+        pauseSession()
+        sessionSummary = nil
+    }
+
+    @MainActor
+    func pauseSession() {
+        persistActiveRound()
+        if activeSession != nil {
+            resumeSnapshot = LocalRoundStore.load()
         }
         activeSession = nil
         sessionSummary = nil
-        localSessionAnswers = [:]
-        localSessionStartedAt = nil
     }
 
     @MainActor
@@ -432,7 +515,17 @@ final class AppModel {
         lastSessionWasStarter = false
         showReminderPrompt = false
         guestLinkToast = nil
+        recentSessions = []
+        historySessions = []
+        historyTotal = 0
+        showHistory = false
+        selectedHistorySession = nil
+        resumeSnapshot = nil
+        sessionResumeIndex = 0
+        sessionElapsedSeconds = 0
         LocalHabitStore.reset()
+        LocalRoundStore.clear()
+        offlineQueue.reset()
     }
 
     @MainActor
@@ -541,11 +634,369 @@ final class AppModel {
     func clearPendingSaveProgressPrompt() {
         pendingSaveProgressPrompt = nil
     }
+
+    var resumeProgressLabel: String {
+        guard let snapshot = resumeSnapshot else { return "Resume 60s round" }
+        let done = snapshot.answeredCardIds.count
+        let total = snapshot.session.cards.count
+        return "Resume 60s round (\(done)/\(total) done)"
+    }
+
+    @MainActor
+    func prepareForNewRound() async {
+        await offlineQueue.flush(using: api)
+        await abandonPriorActiveSessions()
+    }
+
+    @MainActor
+    func abandonPriorActiveSessions() async {
+        var sessionIds: Set<String> = []
+        if let snapshotId = resumeSnapshot?.session.sessionId, !StarterDeck.isLocalSession(snapshotId) {
+            sessionIds.insert(snapshotId)
+        }
+        if let activeId = activeSession?.sessionId, !StarterDeck.isLocalSession(activeId) {
+            sessionIds.insert(activeId)
+        }
+        do {
+            if let remoteId = try await api.fetchActiveSession().session?.sessionId {
+                sessionIds.insert(remoteId)
+            }
+        } catch {
+            // Local snapshot is enough to abandon while the active lookup is unreachable.
+        }
+        for sessionId in sessionIds {
+            do {
+                _ = try await api.abandonSession(sessionId: sessionId)
+            } catch {
+                if (error as? APIClientError)?.isOffline == true {
+                    offlineQueue.enqueue(.abandon(sessionId: sessionId))
+                }
+            }
+        }
+        LocalRoundStore.clear()
+        resumeSnapshot = nil
+        localSessionAnswers = [:]
+        localSessionStartedAt = nil
+        sessionResumeIndex = 0
+        sessionElapsedSeconds = 0
+    }
+
+    @MainActor
+    func queueReviewLaunch(_ launch: PendingReviewLaunch) {
+        pendingReviewLaunch = launch
+        showHistory = false
+        selectedHistorySession = nil
+    }
+
+    @MainActor
+    func launchPendingReviewSessionIfNeeded() async {
+        guard let launch = pendingReviewLaunch else { return }
+        pendingReviewLaunch = nil
+        switch launch {
+        case .retryMissed(let sessionId):
+            await startSession(retryMissedFromSessionId: sessionId)
+        case .drillAgain(let deckId):
+            if let deckId, !deckId.isEmpty {
+                await startSession(deckId: deckId)
+            } else {
+                await startDailyMix()
+            }
+        }
+    }
+
+    @MainActor
+    func persistActiveRound() {
+        guard let session = activeSession else { return }
+        let answered = session.cards.compactMap { card -> String? in
+            if localSessionAnswers[card.id] != nil { return card.id }
+            return nil
+        }
+        let started = localSessionStartedAt ?? DateProvider.now
+        let elapsed = max(sessionElapsedSeconds, Int(DateProvider.now.timeIntervalSince(started)))
+        sessionElapsedSeconds = elapsed
+        let snapshot = ActiveRoundSnapshot(
+            session: session,
+            deckId: lastSessionDeckId,
+            isStarter: lastSessionWasStarter || StarterDeck.isLocalSession(session.sessionId),
+            answeredCardIds: answered,
+            localAnswers: localSessionAnswers,
+            elapsedSeconds: elapsed,
+            startedAt: started,
+            resumeIndex: min(sessionResumeIndex, max(session.cards.count - 1, 0))
+        )
+        LocalRoundStore.save(snapshot)
+        resumeSnapshot = snapshot
+    }
+
+    @MainActor
+    func noteAnsweredCard(_ cardId: String, record: LocalAnswerRecord? = nil) {
+        if let record {
+            localSessionAnswers[cardId] = record
+        }
+        persistActiveRound()
+    }
+
+    @MainActor
+    func refreshHistory() async {
+        do {
+            let response = try await api.listSessions(limit: 20, offset: 0, status: .completed)
+            recentSessions = Array(response.sessions.prefix(3))
+            if historySessions.isEmpty || historyOffset == 0 {
+                historySessions = response.sessions
+                historyTotal = response.total
+                historyOffset = response.sessions.count
+            }
+        } catch {
+            // Keep local recent tests while offline.
+        }
+    }
+
+    @MainActor
+    func loadMoreHistory() async {
+        guard !isLoadingHistory, historySessions.count < historyTotal else { return }
+        isLoadingHistory = true
+        defer { isLoadingHistory = false }
+        do {
+            let response = try await api.listSessions(limit: 20, offset: historyOffset, status: .completed)
+            historySessions.append(contentsOf: response.sessions)
+            historyTotal = response.total
+            historyOffset = historySessions.count
+        } catch {
+            homeError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    func refreshActiveSession() async {
+        if let local = LocalRoundStore.load() {
+            resumeSnapshot = local
+        }
+        do {
+            let response = try await api.fetchActiveSession()
+            guard let remote = response.session else {
+                if resumeSnapshot?.isStarter != true {
+                    // Keep a local starter snapshot even if the server has no remote round.
+                    if resumeSnapshot?.isStarter != true && LocalRoundStore.load() == nil {
+                        resumeSnapshot = nil
+                    }
+                }
+                return
+            }
+            if resumeSnapshot == nil || resumeSnapshot?.session.sessionId != remote.sessionId {
+                var localAnswers: [String: LocalAnswerRecord] = [:]
+                for answer in remote.answers {
+                    localAnswers[answer.cardId] = LocalAnswerRecord(
+                        isCorrect: answer.isCorrect,
+                        yourAnswer: answer.submittedAnswer,
+                        correctAnswer: answer.correctAnswer,
+                        explanation: answer.explanation,
+                        guessed: answer.guessed,
+                        answeredAt: answer.answeredAt
+                    )
+                }
+                let snapshot = ActiveRoundSnapshot(
+                    session: remote.payload,
+                    deckId: remote.deckId,
+                    isStarter: false,
+                    answeredCardIds: remote.answers.map(\.cardId),
+                    localAnswers: localAnswers,
+                    elapsedSeconds: remote.elapsedSeconds,
+                    startedAt: DateProvider.now,
+                    resumeIndex: remote.nextUnansweredIndex
+                )
+                LocalRoundStore.save(snapshot)
+                resumeSnapshot = snapshot
+            }
+        } catch {
+            resumeSnapshot = LocalRoundStore.load() ?? resumeSnapshot
+        }
+    }
+
+    @MainActor
+    func resumeActiveRound() async {
+        await offlineQueue.flush(using: api)
+        snapshotHabitState()
+        if let snapshot = resumeSnapshot ?? LocalRoundStore.load() {
+            activeSession = snapshot.session
+            lastSessionDeckId = snapshot.deckId
+            lastSessionWasStarter = snapshot.isStarter
+            localSessionAnswers = snapshot.localAnswers
+            localSessionStartedAt = snapshot.startedAt
+            sessionElapsedSeconds = snapshot.elapsedSeconds
+            sessionResumeIndex = snapshot.resumeIndex
+            sessionSummary = nil
+            resumeSnapshot = snapshot
+            return
+        }
+        await refreshActiveSession()
+        if let snapshot = resumeSnapshot {
+            await resumeActiveRound()
+            _ = snapshot
+        }
+    }
+
+    @MainActor
+    func dismissActiveRound() async {
+        let sessionId = resumeSnapshot?.session.sessionId
+        LocalRoundStore.clear()
+        resumeSnapshot = nil
+        localSessionAnswers = [:]
+        localSessionStartedAt = nil
+        sessionResumeIndex = 0
+        sessionElapsedSeconds = 0
+        guard let sessionId, !StarterDeck.isLocalSession(sessionId) else { return }
+        do {
+            _ = try await api.abandonSession(sessionId: sessionId)
+        } catch {
+            // Banner is already dismissed locally.
+        }
+        analytics.track(.sessionAbandoned, sessionId: sessionId)
+    }
+
+    @MainActor
+    func syncPreferences() async {
+        do {
+            let remote = try await api.fetchPreferences()
+            if remote.updatedAt == nil || remote.updatedAt?.isEmpty == true {
+                await pushPreferences()
+                return
+            }
+            preferences = remote
+            dailyGoalDraft = remote.dailyGoalRounds
+            await reminderManager.applyRemotePreferences(remote)
+        } catch {
+            dailyGoalDraft = preferences.dailyGoalRounds
+        }
+    }
+
+    @MainActor
+    func pushPreferences() async {
+        preferences.dailyGoalRounds = max(1, dailyGoalDraft)
+        preferences.reminderEnabled = reminderManager.isEnabled
+        preferences.reminderHour = reminderManager.preset.hour
+        preferences.reminderMinute = reminderManager.preset.minute
+        preferences.timezone = DateProvider.timeZoneName
+        do {
+            preferences = try await api.updatePreferences(preferences)
+            await refreshStats()
+        } catch {
+            // Local reminder settings still apply while offline.
+        }
+    }
+
+    @MainActor
+    func updateDailyGoal(_ value: Int) async {
+        dailyGoalDraft = min(max(value, 1), 5)
+        await pushPreferences()
+    }
+
+    @MainActor
+    func syncCompletedStarterSession(
+        session: SessionPayload,
+        answers: [String: LocalAnswerRecord],
+        summary: SessionCompleteResponse,
+        startedAt: Date
+    ) async {
+        let formatter = ISO8601DateFormatter()
+        let payload = StarterSessionSyncRequest(
+            clientSessionId: StarterDeck.clientSessionId(from: session.sessionId),
+            cards: StarterDeck.syncCards(from: session),
+            answers: StarterDeck.syncAnswers(from: answers),
+            elapsedSeconds: Int(summary.elapsedSeconds.rounded()),
+            startedAt: formatter.string(from: startedAt),
+            completedAt: formatter.string(from: DateProvider.now)
+        )
+        do {
+            _ = try await api.syncStarterSession(payload)
+            await refreshHistory()
+            await refreshStats()
+        } catch {
+            if (error as? APIClientError)?.isOffline == true {
+                offlineQueue.enqueue(.starterSync(payload))
+            }
+        }
+    }
+
+    @MainActor
+    func submitRemoteAnswer(sessionId: String, answer: AnswerRequest) async throws -> AnswerResponse {
+        var payload = answer
+        payload.elapsedSeconds = sessionElapsedSeconds
+        do {
+            let result = try await api.submitAnswer(sessionId: sessionId, answer: payload)
+            noteAnsweredCard(
+                answer.cardId,
+                record: LocalAnswerRecord(
+                    isCorrect: result.isCorrect,
+                    yourAnswer: "",
+                    correctAnswer: result.correctAnswer,
+                    explanation: result.explanation,
+                    request: payload
+                )
+            )
+            return result
+        } catch {
+            if (error as? APIClientError)?.isOffline == true {
+                offlineQueue.enqueue(.answer(sessionId: sessionId, request: payload))
+                noteAnsweredCard(
+                    answer.cardId,
+                    record: LocalAnswerRecord(
+                        isCorrect: false,
+                        yourAnswer: "",
+                        correctAnswer: "",
+                        explanation: "Saved — will sync",
+                        request: payload,
+                        pendingSync: true
+                    )
+                )
+                return AnswerResponse(
+                    isCorrect: false,
+                    explanation: "Saved — will sync",
+                    correctAnswer: "",
+                    savedOffline: true
+                )
+            }
+            throw error
+        }
+    }
+
+    @MainActor
+    func completeRemoteSession(sessionId: String) async throws -> SessionCompleteResponse {
+        do {
+            return try await api.completeSession(sessionId: sessionId, elapsedSeconds: sessionElapsedSeconds)
+        } catch {
+            if (error as? APIClientError)?.isOffline == true {
+                offlineQueue.enqueue(.complete(sessionId: sessionId, elapsedSeconds: sessionElapsedSeconds))
+                return localOfflineSummary(sessionId: sessionId)
+            }
+            throw error
+        }
+    }
+
+    @MainActor
+    private func localOfflineSummary(sessionId: String) -> SessionCompleteResponse {
+        let totalCards = activeSession?.cards.count ?? localSessionAnswers.count
+        let pendingSync = localSessionAnswers.values.contains { $0.pendingSync || $0.explanation == "Saved — will sync" }
+        let correctCount = pendingSync ? 0 : localSessionAnswers.values.filter(\.isCorrect).count
+        return SessionCompleteResponse(
+            sessionId: sessionId,
+            totalCards: totalCards,
+            correctCount: correctCount,
+            elapsedSeconds: Double(sessionElapsedSeconds),
+            missedItems: [],
+            savedOffline: true,
+            isPendingSync: pendingSync
+        )
+    }
 }
 
 enum SaveProgressPrompt: Equatable {
     case firstSession
     case firstUpload
+}
+
+enum PendingReviewLaunch: Equatable {
+    case retryMissed(String)
+    case drillAgain(String?)
 }
 
 enum AppTab: Hashable {

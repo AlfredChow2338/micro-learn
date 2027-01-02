@@ -1,14 +1,29 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import User, get_current_user
 from app.clock import Clock, get_clock
+from app.history import (
+    abandon_session,
+    get_active_session,
+    get_session_detail,
+    list_session_history,
+    sync_starter_session,
+)
 from app.schemas import (
+    AbandonSessionResponse,
+    ActiveSessionResponse,
     AnswerRequest,
     AnswerResponse,
+    CompleteSessionRequest,
     CreateSessionRequest,
     GuessAnswerRequest,
     SessionCompleteResponse,
+    SessionDetailResponse,
+    SessionHistoryResponse,
     SessionOut,
+    SessionStatus,
+    StarterSessionSyncRequest,
+    StarterSessionSyncResponse,
     WeaknessSessionRequest,
 )
 from app.services import (
@@ -38,6 +53,41 @@ def start_session(
     )
 
 
+@router.get("/sessions", response_model=SessionHistoryResponse)
+def list_sessions(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    status: SessionStatus | None = Query(default=None),
+    user: User = Depends(get_current_user),
+) -> SessionHistoryResponse:
+    return list_session_history(
+        request.app.state.db,
+        user.id,
+        limit=limit,
+        offset=offset,
+        status=status,
+    )
+
+
+@router.get("/sessions/active", response_model=ActiveSessionResponse)
+def read_active_session(
+    request: Request,
+    user: User = Depends(get_current_user),
+    clock: Clock = Depends(get_clock),
+) -> ActiveSessionResponse:
+    return get_active_session(request.app.state.db, user.id, now=clock.now())
+
+
+@router.post("/sessions/starter/sync", response_model=StarterSessionSyncResponse)
+def sync_starter(
+    body: StarterSessionSyncRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> StarterSessionSyncResponse:
+    return sync_starter_session(request.app.state.db, user.id, body)
+
+
 @router.post("/sessions/weaknesses", response_model=SessionOut)
 def start_weakness_session(
     request: Request,
@@ -45,6 +95,26 @@ def start_weakness_session(
     user: User = Depends(get_current_user),
 ) -> SessionOut:
     return create_weakness_session(request.app.state.db, body or WeaknessSessionRequest(), user.id)
+
+
+@router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
+def read_session(
+    session_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> SessionDetailResponse:
+    return get_session_detail(request.app.state.db, session_id, user.id)
+
+
+@router.post("/sessions/{session_id}/abandon", response_model=AbandonSessionResponse)
+def abandon(
+    session_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    clock: Clock = Depends(get_clock),
+) -> AbandonSessionResponse:
+    payload = abandon_session(request.app.state.db, session_id, user.id, now=clock.now())
+    return AbandonSessionResponse(session_id=payload["session_id"], status="abandoned")
 
 
 @router.post("/sessions/{session_id}/answers", response_model=AnswerResponse)
@@ -81,6 +151,8 @@ def mark_guessed_answer(
 def finish_session(
     session_id: str,
     request: Request,
+    body: CompleteSessionRequest | None = None,
     user: User = Depends(get_current_user),
 ) -> SessionCompleteResponse:
-    return complete_session(request.app.state.db, session_id, user.id)
+    elapsed = body.elapsed_seconds if body is not None else None
+    return complete_session(request.app.state.db, session_id, user.id, elapsed_seconds=elapsed)

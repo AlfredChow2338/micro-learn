@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct MicroLearnApp: App {
@@ -22,6 +23,13 @@ struct MicroLearnApp: App {
                 .tint(DuoTheme.featherGreen)
                 .task {
                     await auth.restoreSession()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                    Task {
+                        await model.offlineQueue.flush(using: model.api)
+                        await model.refreshActiveSession()
+                        await model.syncPreferences()
+                    }
                 }
         }
     }

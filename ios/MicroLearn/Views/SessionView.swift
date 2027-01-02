@@ -14,6 +14,7 @@ struct SessionView: View {
     @State private var combo = 0
     @State private var guessedMarked = false
     @State private var guessConfirmation: String?
+    @State private var didRestoreProgress = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,7 +55,25 @@ struct SessionView: View {
             errorMessage = nil
             guessedMarked = false
             guessConfirmation = nil
+            model.sessionResumeIndex = index
+            model.persistActiveRound()
         }
+        .onAppear {
+            restoreProgressIfNeeded()
+        }
+    }
+
+    private func restoreProgressIfNeeded() {
+        guard !didRestoreProgress else { return }
+        didRestoreProgress = true
+        let answered = Set(model.localSessionAnswers.keys)
+        if let next = session.cards.firstIndex(where: { !answered.contains($0.id) }) {
+            index = next
+        } else if model.sessionResumeIndex > 0 {
+            index = min(model.sessionResumeIndex, max(session.cards.count - 1, 0))
+        }
+        model.sessionResumeIndex = index
+        model.persistActiveRound()
     }
 
     private var currentCard: ExerciseCard? {
@@ -75,7 +94,8 @@ struct SessionView: View {
         HStack(spacing: 12) {
             Button {
                 Haptics.tap()
-                model.closeSession()
+                model.persistActiveRound()
+                model.pauseSession()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
@@ -129,12 +149,12 @@ struct SessionView: View {
     private var bottomBar: some View {
         if let feedback {
             DuoFeedbackBanner(
-                isCorrect: feedback.isCorrect,
+                isCorrect: feedback.savedOffline ? true : feedback.isCorrect,
                 title: bannerTitle(for: feedback),
-                detail: feedback.explanation,
-                correctAnswer: showsCorrectAnswer ? feedback.correctAnswer : nil,
-                actionTitle: feedback.isCorrect ? "Continue" : "Got it",
-                accessory: guessedAccessory(for: feedback)
+                detail: feedback.savedOffline ? "" : feedback.explanation,
+                correctAnswer: feedback.savedOffline ? nil : (showsCorrectAnswer ? feedback.correctAnswer : nil),
+                actionTitle: feedback.savedOffline || feedback.isCorrect ? "Continue" : "Got it",
+                accessory: feedback.savedOffline ? nil : guessedAccessory(for: feedback)
             ) {
                 Task { await advance() }
             }
@@ -223,12 +243,21 @@ struct SessionView: View {
             guessConfirmation = "Marked as guess — we'll review sooner"
             Haptics.tap()
         } catch {
+            if (error as? APIClientError)?.isOffline == true {
+                model.offlineQueue.enqueue(.guess(sessionId: session.sessionId, cardId: card.id))
+                guessConfirmation = "Marked as guess — we'll review sooner"
+                Haptics.tap()
+                return
+            }
             guessedMarked = false
             errorMessage = error.localizedDescription
         }
     }
 
     private func bannerTitle(for result: AnswerResponse) -> String {
+        if result.savedOffline {
+            return "Saved — will sync"
+        }
         if result.isCorrect {
             return combo >= 3 ? "Great!" : "Nice!"
         }
@@ -262,7 +291,7 @@ struct SessionView: View {
             return
         }
         do {
-            let result = try await model.api.submitAnswer(sessionId: session.sessionId, answer: answer)
+            let result = try await model.submitRemoteAnswer(sessionId: session.sessionId, answer: answer)
             applyFeedback(result)
         } catch {
             errorMessage = error.localizedDescription
@@ -270,7 +299,9 @@ struct SessionView: View {
     }
 
     private func applyFeedback(_ result: AnswerResponse) {
-        if result.isCorrect {
+        if result.savedOffline {
+            Haptics.tap()
+        } else if result.isCorrect {
             combo += 1
             Haptics.success()
         } else {
@@ -292,7 +323,8 @@ struct SessionView: View {
             return
         }
         do {
-            let summary = try await model.api.completeSession(sessionId: session.sessionId)
+            model.persistActiveRound()
+            let summary = try await model.completeRemoteSession(sessionId: session.sessionId)
             model.finishSession(summary)
         } catch {
             errorMessage = error.localizedDescription
