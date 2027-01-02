@@ -431,6 +431,7 @@ struct SessionCompleteResponse: Codable, Hashable {
     var missedCards: [MissedCardItem] = []
     var topicBreakdown: [TopicBreakdownItem] = []
     var savedOffline: Bool = false
+    var isPendingSync: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case sessionId, totalCards, correctCount, elapsedSeconds, missedItems, missedCards, topicBreakdown
@@ -444,7 +445,8 @@ struct SessionCompleteResponse: Codable, Hashable {
         missedItems: [MissedItem],
         missedCards: [MissedCardItem] = [],
         topicBreakdown: [TopicBreakdownItem] = [],
-        savedOffline: Bool = false
+        savedOffline: Bool = false,
+        isPendingSync: Bool = false
     ) {
         self.sessionId = sessionId
         self.totalCards = totalCards
@@ -454,6 +456,7 @@ struct SessionCompleteResponse: Codable, Hashable {
         self.missedCards = missedCards
         self.topicBreakdown = topicBreakdown
         self.savedOffline = savedOffline
+        self.isPendingSync = isPendingSync
     }
 
     init(from decoder: Decoder) throws {
@@ -466,6 +469,7 @@ struct SessionCompleteResponse: Codable, Hashable {
         missedCards = try container.decodeIfPresent([MissedCardItem].self, forKey: .missedCards) ?? []
         topicBreakdown = try container.decodeIfPresent([TopicBreakdownItem].self, forKey: .topicBreakdown) ?? []
         savedOffline = false
+        isPendingSync = false
     }
 }
 

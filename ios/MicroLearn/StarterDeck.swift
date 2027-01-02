@@ -261,6 +261,43 @@ struct LocalAnswerRecord: Hashable, Codable {
     var request: AnswerRequest? = nil
     var guessed: Bool = false
     var answeredAt: String? = nil
+    var pendingSync: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case isCorrect, yourAnswer, correctAnswer, explanation, request, guessed, answeredAt, pendingSync
+    }
+
+    init(
+        isCorrect: Bool,
+        yourAnswer: String,
+        correctAnswer: String,
+        explanation: String,
+        request: AnswerRequest? = nil,
+        guessed: Bool = false,
+        answeredAt: String? = nil,
+        pendingSync: Bool = false
+    ) {
+        self.isCorrect = isCorrect
+        self.yourAnswer = yourAnswer
+        self.correctAnswer = correctAnswer
+        self.explanation = explanation
+        self.request = request
+        self.guessed = guessed
+        self.answeredAt = answeredAt
+        self.pendingSync = pendingSync
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isCorrect = try container.decode(Bool.self, forKey: .isCorrect)
+        yourAnswer = try container.decode(String.self, forKey: .yourAnswer)
+        correctAnswer = try container.decode(String.self, forKey: .correctAnswer)
+        explanation = try container.decode(String.self, forKey: .explanation)
+        request = try container.decodeIfPresent(AnswerRequest.self, forKey: .request)
+        guessed = try container.decodeIfPresent(Bool.self, forKey: .guessed) ?? false
+        answeredAt = try container.decodeIfPresent(String.self, forKey: .answeredAt)
+        pendingSync = try container.decodeIfPresent(Bool.self, forKey: .pendingSync) ?? (explanation == "Saved — will sync")
+    }
 }
 
 struct StarterCard: Hashable, Identifiable {

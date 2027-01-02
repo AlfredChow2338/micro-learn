@@ -32,9 +32,15 @@ struct SessionSummaryView: View {
                     }
 
                     HStack(spacing: 12) {
-                        DuoStatCard(title: "ACCURACY", value: accuracyText, kind: .primary)
-                            .scaleEffect(showAccuracy ? 1 : 0.72)
-                            .opacity(showAccuracy ? 1 : 0)
+                        DuoStatCard(
+                            title: summary.isPendingSync ? "SCORE" : "ACCURACY",
+                            value: accuracyText,
+                            kind: .primary,
+                            valueSize: summary.isPendingSync ? 18 : 28
+                        )
+                        .scaleEffect(showAccuracy ? 1 : 0.72)
+                        .opacity(showAccuracy ? 1 : 0)
+                        .accessibilityIdentifier(summary.isPendingSync ? "summary.pendingSync" : "summary.accuracy")
                         DuoStatCard(title: "TIME", value: timeText, kind: .secondary)
                             .scaleEffect(showTime ? 1 : 0.72)
                             .opacity(showTime ? 1 : 0)
@@ -260,6 +266,9 @@ struct SessionSummaryView: View {
     }
 
     private var accuracyText: String {
+        if summary.isPendingSync {
+            return "Pending sync"
+        }
         guard summary.totalCards > 0 else { return "0%" }
         let percent = Int((Double(summary.correctCount) / Double(summary.totalCards) * 100).rounded())
         return "\(percent)%"

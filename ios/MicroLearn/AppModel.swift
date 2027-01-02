@@ -944,7 +944,8 @@ final class AppModel {
                         yourAnswer: "",
                         correctAnswer: "",
                         explanation: "Saved — will sync",
-                        request: payload
+                        request: payload,
+                        pendingSync: true
                     )
                 )
                 return AnswerResponse(
@@ -974,14 +975,16 @@ final class AppModel {
     @MainActor
     private func localOfflineSummary(sessionId: String) -> SessionCompleteResponse {
         let totalCards = activeSession?.cards.count ?? localSessionAnswers.count
-        let correctCount = localSessionAnswers.values.filter(\.isCorrect).count
+        let pendingSync = localSessionAnswers.values.contains { $0.pendingSync || $0.explanation == "Saved — will sync" }
+        let correctCount = pendingSync ? 0 : localSessionAnswers.values.filter(\.isCorrect).count
         return SessionCompleteResponse(
             sessionId: sessionId,
             totalCards: totalCards,
             correctCount: correctCount,
             elapsedSeconds: Double(sessionElapsedSeconds),
             missedItems: [],
-            savedOffline: true
+            savedOffline: true,
+            isPendingSync: pendingSync
         )
     }
 }

@@ -260,6 +260,11 @@ final class MicroLearnE2ETests: XCTestCase {
             app.staticTexts["Saved offline — will sync automatically"].waitForExistence(timeout: 4)
                 || app.staticTexts["summary.offlineSaved"].waitForExistence(timeout: 2)
         )
+        XCTAssertTrue(
+            app.staticTexts["Pending sync"].waitForExistence(timeout: 4)
+                || app.otherElements["summary.pendingSync"].waitForExistence(timeout: 2)
+        )
+        XCTAssertFalse(app.staticTexts["0%"].exists)
         XCTAssertTrue(app.buttons["summary.doneButton"].exists)
         app.buttons["summary.doneButton"].tap()
         UITestApp.dismissPostSessionPrompts(app)
