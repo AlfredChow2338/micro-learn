@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS decks (
     stored_path TEXT,
     extracted_text TEXT,
     created_at TEXT NOT NULL,
-    user_id TEXT
+    user_id TEXT,
+    is_starter INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS cards (
@@ -467,6 +468,7 @@ class Database:
         self._migrate_spaced_repetition(conn)
         self._migrate_session_history(conn)
         self._migrate_user_preferences(conn)
+        self._migrate_deck_starter_flag(conn)
 
     def _migrate_spaced_repetition(self, conn: CompatConnection) -> None:
         for column, sqlite_ddl, postgres_ddl in SR_CARD_COLUMNS:
@@ -491,6 +493,7 @@ class Database:
     def _migrate_session_history(self, conn: CompatConnection) -> None:
         if not _table_exists(conn, "sessions"):
             return
+        status_missing = "status" not in _table_columns(conn, "sessions")
         _add_column_if_missing(
             conn,
             "sessions",
@@ -527,14 +530,26 @@ class Database:
               AND (status IS NULL OR status = '' OR status = 'in_progress')
             """
         )
-        conn.execute(
-            """
-            UPDATE sessions
-            SET status = 'in_progress'
-            WHERE (completed_at IS NULL OR TRIM(completed_at) = '')
-              AND (status IS NULL OR status = '')
-            """
-        )
+        if status_missing:
+            # Pre-Wave-3A unfinished rounds were never resumable; keep them from
+            # resurfacing as in_progress after the status column is added.
+            conn.execute(
+                """
+                UPDATE sessions
+                SET status = 'abandoned'
+                WHERE (completed_at IS NULL OR TRIM(completed_at) = '')
+                  AND (status IS NULL OR status = '' OR status = 'in_progress')
+                """
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE sessions
+                SET status = 'in_progress'
+                WHERE (completed_at IS NULL OR TRIM(completed_at) = '')
+                  AND (status IS NULL OR status = '')
+                """
+            )
         conn.execute(
             """
             UPDATE sessions
@@ -564,6 +579,27 @@ class Database:
         conn.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_client_session_id ON sessions(client_session_id)
+            """
+        )
+
+    def _migrate_deck_starter_flag(self, conn: CompatConnection) -> None:
+        if not _table_exists(conn, "decks"):
+            return
+        _add_column_if_missing(
+            conn,
+            "decks",
+            "is_starter",
+            "is_starter INTEGER NOT NULL DEFAULT 0",
+            "is_starter INTEGER NOT NULL DEFAULT 0",
+        )
+        conn.execute(
+            """
+            UPDATE decks
+            SET is_starter = 1
+            WHERE COALESCE(is_starter, 0) = 0
+              AND COALESCE(source_filename, '') = 'starter-deck.txt'
+              AND stored_path IS NULL
+              AND COALESCE(extracted_text, '') = 'Starter deck'
             """
         )
 
@@ -943,6 +979,7 @@ class Database:
         source_type: str,
         stored_path: str | None,
         user_id: str,
+        is_starter: bool = False,
     ) -> dict[str, Any]:
         deck_id = new_id()
         created_at = iso()
@@ -951,10 +988,19 @@ class Database:
                 """
                 INSERT INTO decks (
                     id, title, source_filename, source_type, status,
-                    error_message, stored_path, extracted_text, created_at, user_id
-                ) VALUES (?, ?, ?, ?, 'processing', NULL, ?, NULL, ?, ?)
+                    error_message, stored_path, extracted_text, created_at, user_id, is_starter
+                ) VALUES (?, ?, ?, ?, 'processing', NULL, ?, NULL, ?, ?, ?)
                 """,
-                (deck_id, title, source_filename, source_type, stored_path, created_at, user_id),
+                (
+                    deck_id,
+                    title,
+                    source_filename,
+                    source_type,
+                    stored_path,
+                    created_at,
+                    user_id,
+                    1 if is_starter else 0,
+                ),
             )
         deck = self.get_deck(deck_id)
         assert deck is not None
@@ -979,7 +1025,7 @@ class Database:
         with self.cursor() as cur:
             cur.execute(
                 DECK_SELECT
-                + " WHERE d.user_id = ? AND COALESCE(d.source_filename, '') != 'starter-deck.txt'"
+                + " WHERE d.user_id = ? AND COALESCE(d.is_starter, 0) = 0"
                 + " ORDER BY d.created_at DESC",
                 (user_id,),
             )
@@ -1001,6 +1047,7 @@ class Database:
             "stored_path": row["stored_path"],
             "extracted_text": row["extracted_text"],
             "user_id": row.get("user_id"),
+            "is_starter": bool(int(row.get("is_starter") or 0)),
         }
 
     def mark_deck_ready(self, deck_id: str, extracted_text: str, title: str | None = None) -> None:
@@ -1078,7 +1125,7 @@ class Database:
             query += " AND c.deck_id = ?"
             params.append(deck_id)
         else:
-            query += " AND COALESCE(d.source_filename, '') != 'starter-deck.txt'"
+            query += " AND COALESCE(d.is_starter, 0) = 0"
         query += " ORDER BY c.due DESC, c.priority DESC, COALESCE(c.last_seen_at, '') ASC"
         with self.cursor() as cur:
             cur.execute(query, tuple(params))
@@ -1736,7 +1783,7 @@ class Database:
             FROM cards c
             JOIN decks d ON d.id = c.deck_id
             WHERE d.status = 'ready' AND d.user_id = ?
-              AND COALESCE(d.source_filename, '') != 'starter-deck.txt'
+              AND COALESCE(d.is_starter, 0) = 0
             ORDER BY d.created_at DESC, c.topic ASC, c.id ASC
         """
         with self.cursor() as cur:
@@ -1861,7 +1908,9 @@ class Database:
             sessions.append(row)
         return sessions, total
 
-    def get_active_session(self, user_id: str) -> dict[str, Any] | None:
+    def get_active_session(self, user_id: str, now: datetime | None = None) -> dict[str, Any] | None:
+        instant = now or utcnow()
+        cutoff = instant - timedelta(hours=24)
         with self.cursor() as cur:
             cur.execute(
                 """
@@ -1876,6 +1925,10 @@ class Database:
         if row is None:
             return None
         data = dict(row)
+        raw_stamp = data.get("updated_at") or data.get("started_at")
+        stamp = parse_utc(str(raw_stamp) if raw_stamp else None)
+        if stamp is None or stamp < cutoff:
+            return None
         data["card_ids"] = json.loads(data["card_ids_json"])
         data["status"] = _session_status(data)
         data["mode"] = str(data.get("mode") or "deck")
@@ -1970,7 +2023,7 @@ class Database:
         with self.cursor() as cur:
             cur.execute(
                 DECK_SELECT
-                + " WHERE d.user_id = ? AND d.source_filename = 'starter-deck.txt'"
+                + " WHERE d.user_id = ? AND COALESCE(d.is_starter, 0) = 1"
                 + " ORDER BY d.created_at ASC LIMIT 1",
                 (user_id,),
             )

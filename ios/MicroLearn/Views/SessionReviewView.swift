@@ -141,18 +141,12 @@ struct SessionReviewView: View {
     }
 
     private func retryMissed() async {
-        model.showHistory = false
+        model.queueReviewLaunch(.retryMissed(sessionId))
         dismiss()
-        await model.startSession(retryMissedFromSessionId: sessionId)
     }
 
     private func drillAgain() async {
-        model.showHistory = false
+        model.queueReviewLaunch(.drillAgain(detail?.deckId ?? preview?.deckId))
         dismiss()
-        if let deckId = detail?.deckId ?? preview?.deckId, !deckId.isEmpty {
-            await model.startSession(deckId: deckId)
-            return
-        }
-        await model.startDailyMix()
     }
 }

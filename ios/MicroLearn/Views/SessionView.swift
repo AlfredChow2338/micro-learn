@@ -149,12 +149,12 @@ struct SessionView: View {
     private var bottomBar: some View {
         if let feedback {
             DuoFeedbackBanner(
-                isCorrect: feedback.isCorrect,
+                isCorrect: feedback.savedOffline ? true : feedback.isCorrect,
                 title: bannerTitle(for: feedback),
-                detail: feedback.explanation,
-                correctAnswer: showsCorrectAnswer ? feedback.correctAnswer : nil,
-                actionTitle: feedback.isCorrect ? "Continue" : "Got it",
-                accessory: guessedAccessory(for: feedback)
+                detail: feedback.savedOffline ? "" : feedback.explanation,
+                correctAnswer: feedback.savedOffline ? nil : (showsCorrectAnswer ? feedback.correctAnswer : nil),
+                actionTitle: feedback.savedOffline || feedback.isCorrect ? "Continue" : "Got it",
+                accessory: feedback.savedOffline ? nil : guessedAccessory(for: feedback)
             ) {
                 Task { await advance() }
             }
@@ -255,6 +255,9 @@ struct SessionView: View {
     }
 
     private func bannerTitle(for result: AnswerResponse) -> String {
+        if result.savedOffline {
+            return "Saved — will sync"
+        }
         if result.isCorrect {
             return combo >= 3 ? "Great!" : "Nice!"
         }
@@ -296,7 +299,9 @@ struct SessionView: View {
     }
 
     private func applyFeedback(_ result: AnswerResponse) {
-        if result.isCorrect {
+        if result.savedOffline {
+            Haptics.tap()
+        } else if result.isCorrect {
             combo += 1
             Haptics.success()
         } else {

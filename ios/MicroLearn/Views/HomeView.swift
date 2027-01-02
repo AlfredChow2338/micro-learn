@@ -17,7 +17,9 @@ struct HomeView: View {
                         }
                         unitBanner
                         uploadNotesCTA
-                        recentTestsSection
+                        if !model.recentSessions.isEmpty {
+                            recentTestsSection
+                        }
                         if auth.isGuest && model.showGuestSyncBanner {
                             guestSyncBanner
                         }
@@ -69,14 +71,18 @@ struct HomeView: View {
                     .environment(model)
                     .environmentObject(auth)
             }
-            .sheet(isPresented: $model.showHistory) {
+            .sheet(isPresented: $model.showHistory, onDismiss: {
+                Task { await model.launchPendingReviewSessionIfNeeded() }
+            }) {
                 TestHistoryView()
                     .environment(model)
             }
             .sheet(item: Binding(
                 get: { model.selectedHistorySession },
                 set: { model.selectedHistorySession = $0 }
-            )) { session in
+            ), onDismiss: {
+                Task { await model.launchPendingReviewSessionIfNeeded() }
+            }) { session in
                 NavigationStack {
                     SessionReviewView(sessionId: session.sessionId, preview: session)
                         .environment(model)
@@ -310,31 +316,30 @@ struct HomeView: View {
                 .accessibilityIdentifier("home.viewAllHistoryButton")
                 .accessibilityLabel("See all test history")
             }
-            if model.recentSessions.isEmpty {
-                Text("Finish a round to see accuracy here.")
-                    .duoFont(13, weight: .semibold)
-                    .foregroundStyle(DuoTheme.wolf)
-            } else {
-                ForEach(model.recentSessions) { session in
-                    Button {
-                        model.selectedHistorySession = session
-                    } label: {
-                        HStack(spacing: 10) {
-                            DuoPill(
-                                text: "\(session.accuracyPct)%",
-                                fill: session.accuracyPct >= 80 ? DuoTheme.featherGreenSoft : DuoTheme.foxOrangeSoft,
-                                foreground: session.accuracyPct >= 80 ? DuoTheme.featherGreenText : DuoTheme.cardinalRedText,
-                                border: session.accuracyPct >= 80 ? DuoTheme.featherGreen : DuoTheme.foxOrange
-                            )
+            ForEach(model.recentSessions) { session in
+                Button {
+                    model.selectedHistorySession = session
+                } label: {
+                    HStack(spacing: 10) {
+                        DuoPill(
+                            text: "\(session.accuracyPct)%",
+                            fill: session.accuracyPct >= 80 ? DuoTheme.featherGreenSoft : DuoTheme.foxOrangeSoft,
+                            foreground: session.accuracyPct >= 80 ? DuoTheme.featherGreenText : DuoTheme.cardinalRedText,
+                            border: session.accuracyPct >= 80 ? DuoTheme.featherGreen : DuoTheme.foxOrange
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(session.deckTitle)
                                 .duoFont(14, weight: .heavy)
                                 .foregroundStyle(DuoTheme.eel)
                                 .lineLimit(1)
-                            Spacer()
+                            Text(RelativeTimestamp.label(for: session.completedAt ?? session.startedAt))
+                                .duoFont(12, weight: .semibold)
+                                .foregroundStyle(DuoTheme.wolf)
                         }
+                        Spacer()
                     }
-                    .buttonStyle(.plain)
                 }
+                .buttonStyle(.plain)
             }
         }
         .padding(14)

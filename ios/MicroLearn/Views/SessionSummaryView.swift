@@ -19,6 +19,14 @@ struct SessionSummaryView: View {
                         .foregroundStyle(DuoTheme.beeGold)
                         .accessibilityIdentifier("summary.title")
 
+                    if summary.savedOffline {
+                        Text("Saved offline — will sync automatically")
+                            .duoFont(15, weight: .semibold)
+                            .foregroundStyle(DuoTheme.macawBlue)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("summary.offlineSaved")
+                    }
+
                     if model.shouldCelebrateStreak || model.shouldCelebrateDailyGoal {
                         celebrationBanner
                     }

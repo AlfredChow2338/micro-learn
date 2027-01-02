@@ -47,6 +47,7 @@ final class AppModel {
     var sessionElapsedSeconds = 0
     var preferences = UserPreferences()
     var dailyGoalDraft = 1
+    var pendingReviewLaunch: PendingReviewLaunch?
 
     let api: APIClient
     let analytics: AnalyticsTracker
@@ -644,6 +645,63 @@ final class AppModel {
     @MainActor
     func prepareForNewRound() async {
         await offlineQueue.flush(using: api)
+        await abandonPriorActiveSessions()
+    }
+
+    @MainActor
+    func abandonPriorActiveSessions() async {
+        var sessionIds: Set<String> = []
+        if let snapshotId = resumeSnapshot?.session.sessionId, !StarterDeck.isLocalSession(snapshotId) {
+            sessionIds.insert(snapshotId)
+        }
+        if let activeId = activeSession?.sessionId, !StarterDeck.isLocalSession(activeId) {
+            sessionIds.insert(activeId)
+        }
+        do {
+            if let remoteId = try await api.fetchActiveSession().session?.sessionId {
+                sessionIds.insert(remoteId)
+            }
+        } catch {
+            // Local snapshot is enough to abandon while the active lookup is unreachable.
+        }
+        for sessionId in sessionIds {
+            do {
+                _ = try await api.abandonSession(sessionId: sessionId)
+            } catch {
+                if (error as? APIClientError)?.isOffline == true {
+                    offlineQueue.enqueue(.abandon(sessionId: sessionId))
+                }
+            }
+        }
+        LocalRoundStore.clear()
+        resumeSnapshot = nil
+        localSessionAnswers = [:]
+        localSessionStartedAt = nil
+        sessionResumeIndex = 0
+        sessionElapsedSeconds = 0
+    }
+
+    @MainActor
+    func queueReviewLaunch(_ launch: PendingReviewLaunch) {
+        pendingReviewLaunch = launch
+        showHistory = false
+        selectedHistorySession = nil
+    }
+
+    @MainActor
+    func launchPendingReviewSessionIfNeeded() async {
+        guard let launch = pendingReviewLaunch else { return }
+        pendingReviewLaunch = nil
+        switch launch {
+        case .retryMissed(let sessionId):
+            await startSession(retryMissedFromSessionId: sessionId)
+        case .drillAgain(let deckId):
+            if let deckId, !deckId.isEmpty {
+                await startSession(deckId: deckId)
+            } else {
+                await startDailyMix()
+            }
+        }
     }
 
     @MainActor
@@ -756,7 +814,7 @@ final class AppModel {
 
     @MainActor
     func resumeActiveRound() async {
-        await prepareForNewRound()
+        await offlineQueue.flush(using: api)
         snapshotHabitState()
         if let snapshot = resumeSnapshot ?? LocalRoundStore.load() {
             activeSession = snapshot.session
@@ -799,6 +857,10 @@ final class AppModel {
     func syncPreferences() async {
         do {
             let remote = try await api.fetchPreferences()
+            if remote.updatedAt == nil || remote.updatedAt?.isEmpty == true {
+                await pushPreferences()
+                return
+            }
             preferences = remote
             dailyGoalDraft = remote.dailyGoalRounds
             await reminderManager.applyRemotePreferences(remote)
@@ -875,6 +937,22 @@ final class AppModel {
         } catch {
             if (error as? APIClientError)?.isOffline == true {
                 offlineQueue.enqueue(.answer(sessionId: sessionId, request: payload))
+                noteAnsweredCard(
+                    answer.cardId,
+                    record: LocalAnswerRecord(
+                        isCorrect: false,
+                        yourAnswer: "",
+                        correctAnswer: "",
+                        explanation: "Saved — will sync",
+                        request: payload
+                    )
+                )
+                return AnswerResponse(
+                    isCorrect: false,
+                    explanation: "Saved — will sync",
+                    correctAnswer: "",
+                    savedOffline: true
+                )
             }
             throw error
         }
@@ -887,15 +965,35 @@ final class AppModel {
         } catch {
             if (error as? APIClientError)?.isOffline == true {
                 offlineQueue.enqueue(.complete(sessionId: sessionId, elapsedSeconds: sessionElapsedSeconds))
+                return localOfflineSummary(sessionId: sessionId)
             }
             throw error
         }
+    }
+
+    @MainActor
+    private func localOfflineSummary(sessionId: String) -> SessionCompleteResponse {
+        let totalCards = activeSession?.cards.count ?? localSessionAnswers.count
+        let correctCount = localSessionAnswers.values.filter(\.isCorrect).count
+        return SessionCompleteResponse(
+            sessionId: sessionId,
+            totalCards: totalCards,
+            correctCount: correctCount,
+            elapsedSeconds: Double(sessionElapsedSeconds),
+            missedItems: [],
+            savedOffline: true
+        )
     }
 }
 
 enum SaveProgressPrompt: Equatable {
     case firstSession
     case firstUpload
+}
+
+enum PendingReviewLaunch: Equatable {
+    case retryMissed(String)
+    case drillAgain(String?)
 }
 
 enum AppTab: Hashable {

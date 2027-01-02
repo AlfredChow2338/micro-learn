@@ -6,11 +6,12 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from app.clock import FrozenClock, get_clock
 from app.config import Settings
 from app.database import Database
 from fastapi.testclient import TestClient
 
-from tests.conftest import card_payload, upload_txt
+from tests.conftest import card_payload, upload_txt, wait_for_deck
 from tests.e2e.helpers import answer_card, complete_session, guest_headers
 
 
@@ -387,7 +388,7 @@ def test_session_history_migration_backfills_populated_sqlite_rows(tmp_path: Pat
     assert done is not None
     assert opened is not None
     assert done["status"] == "completed"
-    assert opened["status"] == "in_progress"
+    assert opened["status"] == "abandoned"
     assert int(opened["elapsed_seconds"] or 0) == 0
     assert done["updated_at"]
     assert opened["updated_at"]
@@ -408,3 +409,48 @@ def test_session_history_migration_backfills_populated_sqlite_rows(tmp_path: Pat
     done_again = again.get_session("sess-done")
     assert done_again is not None
     assert done_again["status"] == "completed"
+    opened_again = again.get_session("sess-open")
+    assert opened_again is not None
+    assert opened_again["status"] == "abandoned"
+
+
+def test_active_session_ignores_rounds_older_than_24_hours(
+    client: TestClient, sample_txt: Path
+) -> None:
+    session = _start_session(client, sample_txt, card_count=5)
+    db = client.app.state.db  # type: ignore[attr-defined]
+    stored = db.get_session(session["session_id"])
+    assert stored is not None
+    started = datetime.fromisoformat(str(stored["started_at"]))
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    frozen_now = started + timedelta(hours=25)
+    client.app.dependency_overrides[get_clock] = lambda: FrozenClock(frozen_now)  # type: ignore[attr-defined]
+    try:
+        active = client.get("/v1/sessions/active")
+        assert active.status_code == 200, active.text
+        assert active.json() == {"session": None}
+    finally:
+        client.app.dependency_overrides.pop(get_clock, None)  # type: ignore[attr-defined]
+
+
+def test_user_upload_named_starter_deck_is_listed(client: TestClient, sample_txt: Path) -> None:
+    with sample_txt.open("rb") as handle:
+        uploaded = client.post(
+            "/v1/materials",
+            files={"file": ("starter-deck.txt", handle, "text/plain")},
+            data={"title": "My starter notes"},
+        )
+    assert uploaded.status_code == 200, uploaded.text
+    deck = wait_for_deck(client, uploaded.json()["id"])
+    assert deck["status"] == "ready", deck
+    assert deck["source_filename"] == "starter-deck.txt"
+    assert deck.get("is_starter") is False
+    listed = client.get("/v1/decks").json()["decks"]
+    assert any(item["id"] == deck["id"] for item in listed)
+    stored = client.app.state.db.get_deck(deck["id"])  # type: ignore[attr-defined]
+    assert stored is not None
+    assert stored["is_starter"] is False
+
+
+

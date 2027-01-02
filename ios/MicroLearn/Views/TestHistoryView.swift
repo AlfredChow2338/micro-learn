@@ -69,7 +69,7 @@ struct TestHistoryView: View {
                     .duoFont(16, weight: .heavy)
                     .foregroundStyle(DuoTheme.eel)
                     .multilineTextAlignment(.leading)
-                Text("\(session.correctCount)/\(session.totalCards) correct")
+                Text("\(session.correctCount)/\(session.totalCards) correct · \(RelativeTimestamp.label(for: session.completedAt ?? session.startedAt))")
                     .duoFont(13, weight: .semibold)
                     .foregroundStyle(DuoTheme.wolf)
             }

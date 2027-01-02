@@ -177,8 +177,10 @@ def get_session_detail(db: Database, session_id: str, user_id: str) -> SessionDe
     return SessionDetailResponse(**summary.model_dump(), items=items)
 
 
-def get_active_session(db: Database, user_id: str) -> ActiveSessionResponse:
-    session = db.get_active_session(user_id)
+def get_active_session(
+    db: Database, user_id: str, now: datetime | None = None
+) -> ActiveSessionResponse:
+    session = db.get_active_session(user_id, now=now)
     if session is None:
         return ActiveSessionResponse(session=None)
     cards = []
@@ -291,6 +293,7 @@ def _ensure_starter_deck(db: Database, user_id: str) -> dict[str, Any]:
         source_type="txt",
         stored_path=None,
         user_id=user_id,
+        is_starter=True,
     )
     db.mark_deck_ready(str(deck["id"]), "Starter deck", title=STARTER_DECK_TITLE)
     ready = db.get_deck(str(deck["id"]), user_id=user_id)

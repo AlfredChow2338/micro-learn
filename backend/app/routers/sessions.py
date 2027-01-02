@@ -74,8 +74,9 @@ def list_sessions(
 def read_active_session(
     request: Request,
     user: User = Depends(get_current_user),
+    clock: Clock = Depends(get_clock),
 ) -> ActiveSessionResponse:
-    return get_active_session(request.app.state.db, user.id)
+    return get_active_session(request.app.state.db, user.id, now=clock.now())
 
 
 @router.post("/sessions/starter/sync", response_model=StarterSessionSyncResponse)

@@ -10,6 +10,7 @@ enum UITestScenario: String {
     case backendError
     case history
     case resume
+    case offlineRound
 }
 
 enum UITestSupport {

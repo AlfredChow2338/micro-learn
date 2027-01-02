@@ -236,6 +236,36 @@ final class MicroLearnE2ETests: XCTestCase {
         XCTAssertFalse(app.buttons["home.resumeButton"].waitForExistence(timeout: 2))
     }
 
+    func testOfflineRoundContinuesAndFinishesWhenTransportFails() {
+        let app = UITestApp.launch(scenario: "offlineRound")
+        UITestApp.waitForHome(app)
+        XCTAssertTrue(app.buttons["home.deck.uitest-deck"].waitForExistence(timeout: 6))
+        app.buttons["home.deck.uitest-deck"].tap()
+
+        XCTAssertTrue(app.staticTexts["session.mcq.prompt"].waitForExistence(timeout: 6))
+        app.buttons["session.mcq.option.Sunlight"].tap()
+        XCTAssertTrue(app.buttons["session.check"].waitForExistence(timeout: 2))
+        app.buttons["session.check"].tap()
+        XCTAssertTrue(app.staticTexts["Saved — will sync"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["session.feedbackAction"].waitForExistence(timeout: 4))
+        app.buttons["session.feedbackAction"].tap()
+
+        XCTAssertTrue(app.buttons["session.fill.chip.carbon"].waitForExistence(timeout: 4))
+        UITestApp.answerCurrentCard(app)
+        XCTAssertTrue(app.buttons["session.concept.gotIt"].waitForExistence(timeout: 4))
+        UITestApp.answerCurrentCard(app)
+
+        XCTAssertTrue(app.staticTexts["summary.title"].waitForExistence(timeout: 6))
+        XCTAssertTrue(
+            app.staticTexts["Saved offline — will sync automatically"].waitForExistence(timeout: 4)
+                || app.staticTexts["summary.offlineSaved"].waitForExistence(timeout: 2)
+        )
+        XCTAssertTrue(app.buttons["summary.doneButton"].exists)
+        app.buttons["summary.doneButton"].tap()
+        UITestApp.dismissPostSessionPrompts(app)
+        UITestApp.waitForHome(app)
+    }
+
     func testBackendErrorShowsWakeupBannerAndKeepsHomeAvailable() {
         let app = UITestApp.launch(scenario: "backendError")
         UITestApp.waitForHome(app)

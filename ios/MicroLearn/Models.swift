@@ -31,6 +31,49 @@ struct Deck: Codable, Identifiable, Hashable {
     let dueCount: Int
     let createdAt: String
     let errorMessage: String?
+    var isStarter: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, sourceFilename, sourceType, status, cardCount, dueCount, createdAt, errorMessage, isStarter
+    }
+
+    init(
+        id: String,
+        title: String,
+        sourceFilename: String,
+        sourceType: SourceType,
+        status: DeckStatus,
+        cardCount: Int,
+        dueCount: Int,
+        createdAt: String,
+        errorMessage: String?,
+        isStarter: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.sourceFilename = sourceFilename
+        self.sourceType = sourceType
+        self.status = status
+        self.cardCount = cardCount
+        self.dueCount = dueCount
+        self.createdAt = createdAt
+        self.errorMessage = errorMessage
+        self.isStarter = isStarter
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        sourceFilename = try container.decode(String.self, forKey: .sourceFilename)
+        sourceType = try container.decode(SourceType.self, forKey: .sourceType)
+        status = try container.decode(DeckStatus.self, forKey: .status)
+        cardCount = try container.decode(Int.self, forKey: .cardCount)
+        dueCount = try container.decode(Int.self, forKey: .dueCount)
+        createdAt = try container.decode(String.self, forKey: .createdAt)
+        errorMessage = try container.decodeIfPresent(String.self, forKey: .errorMessage)
+        isStarter = try container.decodeIfPresent(Bool.self, forKey: .isStarter) ?? false
+    }
 }
 
 struct DeckListResponse: Codable, Hashable {
@@ -290,6 +333,26 @@ struct AnswerResponse: Codable, Hashable {
     let isCorrect: Bool
     let explanation: String
     let correctAnswer: String
+    var savedOffline: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case isCorrect, explanation, correctAnswer
+    }
+
+    init(isCorrect: Bool, explanation: String, correctAnswer: String, savedOffline: Bool = false) {
+        self.isCorrect = isCorrect
+        self.explanation = explanation
+        self.correctAnswer = correctAnswer
+        self.savedOffline = savedOffline
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isCorrect = try container.decode(Bool.self, forKey: .isCorrect)
+        explanation = try container.decode(String.self, forKey: .explanation)
+        correctAnswer = try container.decode(String.self, forKey: .correctAnswer)
+        savedOffline = false
+    }
 }
 
 struct MissedItem: Codable, Identifiable, Hashable {
@@ -367,6 +430,7 @@ struct SessionCompleteResponse: Codable, Hashable {
     let missedItems: [MissedItem]
     var missedCards: [MissedCardItem] = []
     var topicBreakdown: [TopicBreakdownItem] = []
+    var savedOffline: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case sessionId, totalCards, correctCount, elapsedSeconds, missedItems, missedCards, topicBreakdown
@@ -379,7 +443,8 @@ struct SessionCompleteResponse: Codable, Hashable {
         elapsedSeconds: Double,
         missedItems: [MissedItem],
         missedCards: [MissedCardItem] = [],
-        topicBreakdown: [TopicBreakdownItem] = []
+        topicBreakdown: [TopicBreakdownItem] = [],
+        savedOffline: Bool = false
     ) {
         self.sessionId = sessionId
         self.totalCards = totalCards
@@ -388,6 +453,7 @@ struct SessionCompleteResponse: Codable, Hashable {
         self.missedItems = missedItems
         self.missedCards = missedCards
         self.topicBreakdown = topicBreakdown
+        self.savedOffline = savedOffline
     }
 
     init(from decoder: Decoder) throws {
@@ -399,6 +465,7 @@ struct SessionCompleteResponse: Codable, Hashable {
         missedItems = try container.decode([MissedItem].self, forKey: .missedItems)
         missedCards = try container.decodeIfPresent([MissedCardItem].self, forKey: .missedCards) ?? []
         topicBreakdown = try container.decodeIfPresent([TopicBreakdownItem].self, forKey: .topicBreakdown) ?? []
+        savedOffline = false
     }
 }
 

@@ -71,6 +71,7 @@ class DeckOut(BaseModel):
     due_count: int
     created_at: datetime
     error_message: str | None = None
+    is_starter: bool = False
 
 
 class DeckListResponse(BaseModel):

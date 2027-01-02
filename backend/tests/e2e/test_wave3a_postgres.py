@@ -238,7 +238,7 @@ def test_postgres_session_history_migration_on_populated_rows(
     opened = db.get_session("sess-open")
     assert done is not None and opened is not None
     assert done["status"] == "completed"
-    assert opened["status"] == "in_progress"
+    assert opened["status"] == "abandoned"
     assert int(opened["elapsed_seconds"] or 0) == 0
     restarted = Database(postgres_settings)
     done_again = restarted.get_session("sess-done")
@@ -250,5 +250,5 @@ def test_postgres_session_history_migration_on_populated_rows(
         ("sess-open",),
     )
     assert stored is not None
-    assert stored["status"] == "in_progress"
+    assert stored["status"] == "abandoned"
     assert stored["updated_at"]

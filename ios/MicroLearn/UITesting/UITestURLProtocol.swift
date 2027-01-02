@@ -66,7 +66,8 @@ final class UITestAPIStub: @unchecked Sendable {
         completedToday = 0
         currentStreak = 0
         acceptedEvents = []
-        if scenario == .quizRemote || scenario == .weaknesses || scenario == .history || scenario == .resume {
+        if scenario == .quizRemote || scenario == .weaknesses || scenario == .history || scenario == .resume
+            || scenario == .offlineRound {
             decks = [Self.remoteDeck]
         }
         if scenario == .weaknesses {
@@ -85,6 +86,12 @@ final class UITestAPIStub: @unchecked Sendable {
 
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
+
+        if scenario == .offlineRound {
+            if path.contains("/answers") || path.hasSuffix("/complete") || path.contains("/guess") {
+                return .offline
+            }
+        }
 
         if scenario == .backendError {
             if path == "/health" {

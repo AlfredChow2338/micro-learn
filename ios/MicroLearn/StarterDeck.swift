@@ -15,7 +15,8 @@ enum StarterDeck {
             cardCount: cards.count,
             dueCount: cards.count,
             createdAt: "2026-01-01T00:00:00Z",
-            errorMessage: nil
+            errorMessage: nil,
+            isStarter: true
         )
     }
 
