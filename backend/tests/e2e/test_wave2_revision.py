@@ -127,7 +127,8 @@ def test_two_corrects_in_one_session_do_not_graduate_weakness(
         else:
             replay_body["self_rating"] = "got_it"
         replay = client.post(f"/v1/sessions/{second['session_id']}/answers", json=replay_body)
-        assert replay.status_code == 409
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["is_correct"] is True
         for card in second["cards"]:
             if card["id"] != target["id"]:
                 answer_card(client, second["session_id"], card, correct=True)

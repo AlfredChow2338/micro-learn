@@ -14,6 +14,7 @@ struct SessionView: View {
     @State private var combo = 0
     @State private var guessedMarked = false
     @State private var guessConfirmation: String?
+    @State private var didRestoreProgress = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,7 +55,25 @@ struct SessionView: View {
             errorMessage = nil
             guessedMarked = false
             guessConfirmation = nil
+            model.sessionResumeIndex = index
+            model.persistActiveRound()
         }
+        .onAppear {
+            restoreProgressIfNeeded()
+        }
+    }
+
+    private func restoreProgressIfNeeded() {
+        guard !didRestoreProgress else { return }
+        didRestoreProgress = true
+        let answered = Set(model.localSessionAnswers.keys)
+        if let next = session.cards.firstIndex(where: { !answered.contains($0.id) }) {
+            index = next
+        } else if model.sessionResumeIndex > 0 {
+            index = min(model.sessionResumeIndex, max(session.cards.count - 1, 0))
+        }
+        model.sessionResumeIndex = index
+        model.persistActiveRound()
     }
 
     private var currentCard: ExerciseCard? {
@@ -75,7 +94,8 @@ struct SessionView: View {
         HStack(spacing: 12) {
             Button {
                 Haptics.tap()
-                model.closeSession()
+                model.persistActiveRound()
+                model.pauseSession()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
@@ -223,6 +243,12 @@ struct SessionView: View {
             guessConfirmation = "Marked as guess — we'll review sooner"
             Haptics.tap()
         } catch {
+            if (error as? APIClientError)?.isOffline == true {
+                model.offlineQueue.enqueue(.guess(sessionId: session.sessionId, cardId: card.id))
+                guessConfirmation = "Marked as guess — we'll review sooner"
+                Haptics.tap()
+                return
+            }
             guessedMarked = false
             errorMessage = error.localizedDescription
         }
@@ -262,7 +288,7 @@ struct SessionView: View {
             return
         }
         do {
-            let result = try await model.api.submitAnswer(sessionId: session.sessionId, answer: answer)
+            let result = try await model.submitRemoteAnswer(sessionId: session.sessionId, answer: answer)
             applyFeedback(result)
         } catch {
             errorMessage = error.localizedDescription
@@ -292,7 +318,8 @@ struct SessionView: View {
             return
         }
         do {
-            let summary = try await model.api.completeSession(sessionId: session.sessionId)
+            model.persistActiveRound()
+            let summary = try await model.completeRemoteSession(sessionId: session.sessionId)
             model.finishSession(summary)
         } catch {
             errorMessage = error.localizedDescription

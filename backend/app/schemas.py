@@ -13,6 +13,7 @@ CardType = Literal["mcq", "fill_blank", "concept_card"]
 SelfRating = Literal["got_it", "review_again"]
 AuthProvider = Literal["apple", "google", "guest"]
 SessionMode = Literal["daily_mix"]
+SessionStatus = Literal["in_progress", "completed", "abandoned"]
 MasteryTier = Literal["shaky", "building", "strong"]
 
 
@@ -127,6 +128,11 @@ class AnswerRequest(BaseModel):
     filled_text: str | None = None
     self_rating: SelfRating | None = None
     guessed: bool = False
+    elapsed_seconds: int | None = Field(default=None, ge=0)
+
+
+class CompleteSessionRequest(BaseModel):
+    elapsed_seconds: int | None = Field(default=None, ge=0)
 
 
 class GuessAnswerRequest(BaseModel):
@@ -354,3 +360,143 @@ class AnalyticsEventsRequest(BaseModel):
 class AnalyticsEventsResponse(BaseModel):
     accepted: int
     duplicates: int = 0
+
+
+class HistoryTopicBreakdownItem(BaseModel):
+    topic: str
+    correct: int
+    total: int
+
+
+class SessionHistoryItem(BaseModel):
+    session_id: str
+    deck_id: str | None = None
+    deck_title: str
+    mode: str
+    status: SessionStatus
+    started_at: datetime
+    completed_at: datetime | None = None
+    correct_count: int
+    answered_count: int
+    total_cards: int
+    accuracy_pct: int
+    elapsed_seconds: int
+    topic_breakdown: list[HistoryTopicBreakdownItem] = Field(default_factory=list)
+
+
+class SessionHistoryResponse(BaseModel):
+    sessions: list[SessionHistoryItem]
+    total: int
+    limit: int
+    offset: int
+
+
+class SessionReviewItem(BaseModel):
+    card_id: str
+    card_type: CardType
+    topic: str
+    prompt: str
+    options: list[str] = Field(default_factory=list)
+    submitted_answer: str | None = None
+    correct_answer: str
+    explanation: str
+    is_correct: bool | None = None
+    guessed: bool = False
+    answered_at: datetime | None = None
+
+
+class SessionDetailResponse(SessionHistoryItem):
+    items: list[SessionReviewItem] = Field(default_factory=list)
+
+
+class ActiveSessionAnswer(BaseModel):
+    card_id: str
+    is_correct: bool
+    explanation: str
+    correct_answer: str
+    guessed: bool = False
+    submitted_answer: str = ""
+    answered_at: datetime | None = None
+
+
+class ActiveSessionOut(BaseModel):
+    session_id: str
+    deck_id: str | None = None
+    deck_title: str
+    mode: str
+    status: SessionStatus
+    started_at: datetime
+    cards: list[ExerciseCard]
+    answers: list[ActiveSessionAnswer] = Field(default_factory=list)
+    answered_count: int
+    total_cards: int
+    elapsed_seconds: int
+
+
+class ActiveSessionResponse(BaseModel):
+    session: ActiveSessionOut | None = None
+
+
+class AbandonSessionResponse(BaseModel):
+    session_id: str
+    status: Literal["abandoned"] = "abandoned"
+
+
+class PreferencesOut(BaseModel):
+    daily_goal_rounds: int = Field(default=1, ge=1, le=20)
+    reminder_enabled: bool = False
+    reminder_hour: int = Field(default=8, ge=0, le=23)
+    reminder_minute: int = Field(default=30, ge=0, le=59)
+    timezone: str = "UTC"
+    updated_at: datetime | None = None
+
+
+class PreferencesUpdate(BaseModel):
+    daily_goal_rounds: int = Field(default=1, ge=1, le=20)
+    reminder_enabled: bool = False
+    reminder_hour: int = Field(default=8, ge=0, le=23)
+    reminder_minute: int = Field(default=30, ge=0, le=59)
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)
+
+
+class StarterSyncCard(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    type: CardType
+    topic: str = "General"
+    prompt: str | None = None
+    options: list[str] | None = None
+    chips: list[str] | None = None
+    title: str | None = None
+    explanation: str = ""
+    rule_of_thumb: str | None = None
+    correct_index: int | None = Field(default=None, ge=0, le=3)
+    correct_answer: str | None = None
+
+
+class StarterSyncAnswer(BaseModel):
+    card_id: str
+    selected_option_index: int | None = Field(default=None, ge=0, le=3)
+    filled_text: str | None = None
+    self_rating: SelfRating | None = None
+    guessed: bool = False
+    is_correct: bool
+    submitted_answer: str = ""
+    answered_at: datetime | None = None
+
+
+class StarterSessionSyncRequest(BaseModel):
+    client_session_id: UUID
+    deck_title: str = "Why 60-Second Active Recall Works"
+    cards: list[StarterSyncCard] = Field(min_length=1, max_length=20)
+    answers: list[StarterSyncAnswer] = Field(default_factory=list)
+    elapsed_seconds: int = Field(default=0, ge=0)
+    started_at: datetime | None = None
+    completed_at: datetime
+
+
+class StarterSessionSyncResponse(BaseModel):
+    session_id: str
+    client_session_id: str
+    created: bool
+    deck_id: str
+    status: Literal["completed"] = "completed"

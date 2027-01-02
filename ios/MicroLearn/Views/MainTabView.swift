@@ -52,7 +52,7 @@ struct MainTabView: View {
         .fullScreenCover(
             isPresented: Binding(
                 get: { model.activeSession != nil || model.sessionSummary != nil },
-                set: { if !$0 { model.closeSession() } }
+                set: { if !$0 { model.pauseSession() } }
             ),
             onDismiss: presentPendingSaveProgressIfNeeded
         ) {

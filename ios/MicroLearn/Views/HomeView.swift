@@ -12,8 +12,12 @@ struct HomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         habitHeader
+                        if model.resumeSnapshot != nil {
+                            resumeBanner
+                        }
                         unitBanner
                         uploadNotesCTA
+                        recentTestsSection
                         if auth.isGuest && model.showGuestSyncBanner {
                             guestSyncBanner
                         }
@@ -64,6 +68,19 @@ struct HomeView: View {
                 UploadSheetView()
                     .environment(model)
                     .environmentObject(auth)
+            }
+            .sheet(isPresented: $model.showHistory) {
+                TestHistoryView()
+                    .environment(model)
+            }
+            .sheet(item: Binding(
+                get: { model.selectedHistorySession },
+                set: { model.selectedHistorySession = $0 }
+            )) { session in
+                NavigationStack {
+                    SessionReviewView(sessionId: session.sessionId, preview: session)
+                        .environment(model)
+                }
             }
             .task {
                 await auth.establishGuestSession()
@@ -233,6 +250,102 @@ struct HomeView: View {
                     model.dismissGuestLinkToast()
                 }
             }
+    }
+
+    private var resumeBanner: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.resumeProgressLabel)
+                        .duoFont(16, weight: .heavy)
+                        .foregroundStyle(DuoTheme.eel)
+                    Text(model.resumeSnapshot?.session.deckTitle ?? "Pick up where you left off")
+                        .duoFont(13, weight: .semibold)
+                        .foregroundStyle(DuoTheme.wolf)
+                }
+                Spacer()
+                Button {
+                    Haptics.tap()
+                    Task { await model.dismissActiveRound() }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(DuoTheme.hare)
+                        .frame(width: 32, height: 32)
+                }
+                .accessibilityLabel("Dismiss unfinished round")
+                .accessibilityIdentifier("home.resumeDismissButton")
+            }
+            Button("Resume") {
+                Task { await model.resumeActiveRound() }
+            }
+            .buttonStyle(DuoButtonStyle(kind: .primary))
+            .accessibilityIdentifier("home.resumeButton")
+            .accessibilityLabel(model.resumeProgressLabel)
+        }
+        .padding(14)
+        .background(DuoTheme.beeGoldSoft)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(DuoTheme.beeGold, lineWidth: 2)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.resumeBanner")
+    }
+
+    private var recentTestsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Recent tests")
+                    .duoFont(16, weight: .heavy)
+                    .foregroundStyle(DuoTheme.eel)
+                Spacer()
+                Button("See all") {
+                    Haptics.tap()
+                    model.showHistory = true
+                }
+                .duoFont(13, weight: .heavy)
+                .foregroundStyle(DuoTheme.macawBlue)
+                .accessibilityIdentifier("home.viewAllHistoryButton")
+                .accessibilityLabel("See all test history")
+            }
+            if model.recentSessions.isEmpty {
+                Text("Finish a round to see accuracy here.")
+                    .duoFont(13, weight: .semibold)
+                    .foregroundStyle(DuoTheme.wolf)
+            } else {
+                ForEach(model.recentSessions) { session in
+                    Button {
+                        model.selectedHistorySession = session
+                    } label: {
+                        HStack(spacing: 10) {
+                            DuoPill(
+                                text: "\(session.accuracyPct)%",
+                                fill: session.accuracyPct >= 80 ? DuoTheme.featherGreenSoft : DuoTheme.foxOrangeSoft,
+                                foreground: session.accuracyPct >= 80 ? DuoTheme.featherGreenText : DuoTheme.cardinalRedText,
+                                border: session.accuracyPct >= 80 ? DuoTheme.featherGreen : DuoTheme.foxOrange
+                            )
+                            Text(session.deckTitle)
+                                .duoFont(14, weight: .heavy)
+                                .foregroundStyle(DuoTheme.eel)
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .background(DuoTheme.snow)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(DuoTheme.swan, lineWidth: 2)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.recentTestsSection")
     }
 
     private var unitBanner: some View {
@@ -584,6 +697,7 @@ private struct APIOverrideSheet: View {
                     }
 
                     reminderSettings
+                    dailyGoalSettings
 
                     Text("API base URL")
                         .duoFont(20, weight: .heavy)
@@ -697,7 +811,10 @@ private struct APIOverrideSheet: View {
             Toggle(isOn: Binding(
                 get: { model.reminderManager.isEnabled },
                 set: { enabled in
-                    Task { await model.reminderManager.setEnabled(enabled) }
+                    Task {
+                        await model.reminderManager.setEnabled(enabled)
+                        await model.pushPreferences()
+                    }
                 }
             )) {
                 Text(model.reminderManager.isEnabled ? "Reminder on" : "Reminder off")
@@ -710,7 +827,10 @@ private struct APIOverrideSheet: View {
             HStack(spacing: 8) {
                 ForEach(ReminderPreset.allCases) { preset in
                     Button(preset.timeLabel) {
-                        Task { await model.reminderManager.updatePreset(preset) }
+                        Task {
+                            await model.reminderManager.updatePreset(preset)
+                            await model.pushPreferences()
+                        }
                     }
                     .duoFont(12, weight: .heavy)
                     .foregroundStyle(model.reminderManager.preset == preset ? DuoTheme.snow : DuoTheme.eel)
@@ -719,6 +839,28 @@ private struct APIOverrideSheet: View {
                     .background(model.reminderManager.preset == preset ? DuoTheme.featherGreen : DuoTheme.polar)
                     .clipShape(Capsule())
                     .accessibilityIdentifier("settings.\(preset.accessibilityIdentifier)")
+                }
+            }
+        }
+    }
+
+    private var dailyGoalSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Daily goal")
+                .duoFont(20, weight: .heavy)
+                .foregroundStyle(DuoTheme.eel)
+            HStack(spacing: 8) {
+                ForEach(1...5, id: \.self) { goal in
+                    Button("\(goal)") {
+                        Task { await model.updateDailyGoal(goal) }
+                    }
+                    .duoFont(13, weight: .heavy)
+                    .foregroundStyle(model.dailyGoalDraft == goal ? DuoTheme.snow : DuoTheme.eel)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(model.dailyGoalDraft == goal ? DuoTheme.featherGreen : DuoTheme.polar)
+                    .clipShape(Capsule())
+                    .accessibilityIdentifier("settings.dailyGoal.\(goal)")
                 }
             }
         }

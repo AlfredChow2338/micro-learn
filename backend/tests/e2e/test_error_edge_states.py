@@ -110,12 +110,14 @@ def test_session_and_resource_errors(client: TestClient, sample_txt: Path) -> No
         )
         assert incomplete.status_code == 400
 
-    answer_card(client, session["session_id"], card, correct=True)
+    first = answer_card(client, session["session_id"], card, correct=True)
     duplicate = client.post(
         f"/v1/sessions/{session['session_id']}/answers",
         json={"card_id": card["id"], "selected_option_index": 0, "filled_text": "x", "self_rating": "got_it"},
     )
-    assert duplicate.status_code == 409
+    assert duplicate.status_code == 200, duplicate.text
+    assert duplicate.json()["is_correct"] is True
+    assert duplicate.json()["correct_answer"] == first["correct_answer"]
 
     missing_complete = client.post("/v1/sessions/does-not-exist/complete")
     assert missing_complete.status_code == 404

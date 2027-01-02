@@ -147,4 +147,22 @@ final class ReminderManager {
             await scheduler.scheduleDailyReminder(hour: preset.hour, minute: preset.minute)
         }
     }
+
+    func applyRemotePreferences(_ preferences: UserPreferences) async {
+        if let match = ReminderPreset.allCases.first(where: {
+            $0.hour == preferences.reminderHour && $0.minute == preferences.reminderMinute
+        }) {
+            preset = match
+            UserDefaults.standard.set(match.rawValue, forKey: Self.presetKey)
+        }
+        if preferences.reminderEnabled {
+            if !isEnabled {
+                await setEnabled(true)
+            } else {
+                await scheduler.scheduleDailyReminder(hour: preset.hour, minute: preset.minute)
+            }
+        } else if isEnabled {
+            await setEnabled(false)
+        }
+    }
 }

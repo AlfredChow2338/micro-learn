@@ -8,6 +8,8 @@ enum UITestScenario: String {
     case weaknesses
     case offline
     case backendError
+    case history
+    case resume
 }
 
 enum UITestSupport {
@@ -71,5 +73,7 @@ enum UITestSupport {
             defaults.removeObject(forKey: key)
         }
         LocalHabitStore.reset()
+        LocalRoundStore.clear()
+        OfflineAnswerQueue.shared.reset()
     }
 }

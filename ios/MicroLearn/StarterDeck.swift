@@ -27,6 +27,66 @@ enum StarterDeck {
         sessionId.hasPrefix(sessionPrefix)
     }
 
+    static func clientSessionId(from sessionId: String) -> String {
+        if sessionId.hasPrefix(sessionPrefix) {
+            return String(sessionId.dropFirst(sessionPrefix.count))
+        }
+        return sessionId
+    }
+
+    static func syncCards(from session: SessionPayload) -> [StarterSyncCard] {
+        session.cards.compactMap { exercise in
+            guard let card = cards.first(where: { $0.id == exercise.id }) else { return nil }
+            switch card.kind {
+            case .mcq(let prompt, let options, let correctIndex, let explanation):
+                return StarterSyncCard(
+                    id: card.id,
+                    type: "mcq",
+                    topic: card.topic,
+                    prompt: prompt,
+                    options: options,
+                    explanation: explanation,
+                    correctIndex: correctIndex
+                )
+            case .fillBlank(let prompt, let chips, let correctAnswer, let explanation):
+                return StarterSyncCard(
+                    id: card.id,
+                    type: "fill_blank",
+                    topic: card.topic,
+                    prompt: prompt,
+                    chips: chips,
+                    explanation: explanation,
+                    correctAnswer: correctAnswer
+                )
+            case .concept(let title, let explanation, let ruleOfThumb):
+                return StarterSyncCard(
+                    id: card.id,
+                    type: "concept_card",
+                    topic: card.topic,
+                    title: title,
+                    explanation: explanation,
+                    ruleOfThumb: ruleOfThumb,
+                    correctAnswer: "got_it"
+                )
+            }
+        }
+    }
+
+    static func syncAnswers(from records: [String: LocalAnswerRecord]) -> [StarterSyncAnswer] {
+        records.map { cardId, record in
+            StarterSyncAnswer(
+                cardId: cardId,
+                selectedOptionIndex: record.request?.selectedOptionIndex,
+                filledText: record.request?.filledText,
+                selfRating: record.request?.selfRating,
+                guessed: record.guessed,
+                isCorrect: record.isCorrect,
+                submittedAnswer: record.yourAnswer,
+                answeredAt: record.answeredAt
+            )
+        }
+    }
+
     static func makeSession(cardIds: [String]? = nil, shuffled: Bool = false) -> SessionPayload {
         let selected: [StarterCard]
         if let cardIds, !cardIds.isEmpty {
@@ -192,11 +252,14 @@ enum StarterDeck {
     ]
 }
 
-struct LocalAnswerRecord: Hashable {
+struct LocalAnswerRecord: Hashable, Codable {
     let isCorrect: Bool
     let yourAnswer: String
     let correctAnswer: String
     let explanation: String
+    var request: AnswerRequest? = nil
+    var guessed: Bool = false
+    var answeredAt: String? = nil
 }
 
 struct StarterCard: Hashable, Identifiable {
